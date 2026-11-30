@@ -1,0 +1,641 @@
+package com.autoflow.moneymanager.ui.screens.sms
+
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CheckCircle
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import com.autoflow.moneymanager.MoneyManagerApp
+import com.autoflow.moneymanager.data.local.AppSettings
+import com.autoflow.moneymanager.data.local.entity.AccountEntity
+import com.autoflow.moneymanager.data.local.entity.CategoryEntity
+import com.autoflow.moneymanager.data.local.entity.TransactionEntity
+import com.autoflow.moneymanager.data.local.entity.TransactionType
+import com.autoflow.moneymanager.data.local.entity.TransactionWithDetails
+import com.autoflow.moneymanager.ui.screens.entry.TransactionEntryScreen
+import com.autoflow.moneymanager.ui.theme.LocalMoneyColors
+import com.autoflow.moneymanager.ui.theme.MoneyManagerTheme
+import com.autoflow.moneymanager.ui.theme.MoneyMotion
+import com.autoflow.moneymanager.ui.theme.pressBounce
+import com.autoflow.moneymanager.ui.viewmodel.MainViewModel
+import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * Full-screen SMS entry overlay triggered automatically when a transaction SMS arrives:
+ * - Known repeat merchant: launches minimal quick description overlay on top of already-saved tx.
+ * - Brand-new merchant/QR: launches full TransactionEntryScreen with Ignore option.
+ */
+class SmsPopupActivity : ComponentActivity() {
+
+    companion object {
+        private const val EXTRA_TX_ID = "extra_tx_id"
+        private const val EXTRA_IS_KNOWN_REPEAT = "extra_is_known_repeat"
+        private const val EXTRA_MERCHANT = "extra_merchant"
+        private const val EXTRA_AMOUNT = "extra_amount"
+        private const val EXTRA_TYPE = "extra_type"
+        private const val EXTRA_ACCOUNT_ID = "extra_account_id"
+        private const val EXTRA_CATEGORY_ID = "extra_category_id"
+        private const val EXTRA_DEFAULT_NOTE = "extra_default_note"
+        private const val EXTRA_ACCOUNT_SUFFIX = "extra_account_suffix"
+        private const val EXTRA_TIMESTAMP = "extra_timestamp"
+
+        fun buildIntent(
+            context: Context,
+            txId: Long,
+            isKnownRepeat: Boolean,
+            merchant: String,
+            amount: Double,
+            type: TransactionType,
+            accountId: Long,
+            categoryId: Long,
+            defaultNote: String,
+            accountSuffix: String?,
+            timestamp: Long
+        ): Intent {
+            return Intent(context, SmsPopupActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS
+                putExtra(EXTRA_TX_ID, txId)
+                putExtra(EXTRA_IS_KNOWN_REPEAT, isKnownRepeat)
+                putExtra(EXTRA_MERCHANT, merchant)
+                putExtra(EXTRA_AMOUNT, amount)
+                putExtra(EXTRA_TYPE, type.name)
+                putExtra(EXTRA_ACCOUNT_ID, accountId)
+                putExtra(EXTRA_CATEGORY_ID, categoryId)
+                putExtra(EXTRA_DEFAULT_NOTE, defaultNote)
+                putExtra(EXTRA_ACCOUNT_SUFFIX, accountSuffix)
+                putExtra(EXTRA_TIMESTAMP, timestamp)
+            }
+        }
+    }
+
+    private var activeIntentState = mutableStateOf<Intent?>(null)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        activeIntentState.value = intent
+
+        val app = application as MoneyManagerApp
+        val repository = app.repository
+        val settingsManager = app.settingsManager
+        val learningEngine = app.merchantLearningEngine
+
+        setContent {
+            val settings by settingsManager.settings.collectAsState()
+            val accounts by repository.allAccounts.collectAsState(initial = emptyList())
+            val categories by repository.allCategories.collectAsState(initial = emptyList())
+            val tags by repository.allTags.collectAsState(initial = emptyList())
+            val allTransactions by repository.allTransactions.collectAsState(initial = emptyList())
+            val curIntent = activeIntentState.value ?: intent
+
+            val txId = curIntent.getLongExtra(EXTRA_TX_ID, 0L)
+            val isKnownRepeat = curIntent.getBooleanExtra(EXTRA_IS_KNOWN_REPEAT, false)
+            val merchant = curIntent.getStringExtra(EXTRA_MERCHANT) ?: "Merchant"
+            val amount = curIntent.getDoubleExtra(EXTRA_AMOUNT, 0.0)
+            val typeStr = curIntent.getStringExtra(EXTRA_TYPE) ?: TransactionType.EXPENSE.name
+            val txType = runCatching { TransactionType.valueOf(typeStr) }.getOrDefault(TransactionType.EXPENSE)
+            val accountId = curIntent.getLongExtra(EXTRA_ACCOUNT_ID, 1L)
+            val categoryId = curIntent.getLongExtra(EXTRA_CATEGORY_ID, 1L)
+            val defaultNote = curIntent.getStringExtra(EXTRA_DEFAULT_NOTE) ?: ""
+            val accountSuffix = curIntent.getStringExtra(EXTRA_ACCOUNT_SUFFIX)
+            val timestamp = curIntent.getLongExtra(EXTRA_TIMESTAMP, System.currentTimeMillis())
+
+            val recentNotes = remember(allTransactions) {
+                allTransactions.mapNotNull { it.transaction.note.trim().takeIf { n -> n.isNotEmpty() } }.distinct().take(40)
+            }
+
+            MoneyManagerTheme(
+                darkTheme = settings.darkMode,
+                themeAccentName = settings.themeColor,
+                invertColors = settings.invertColors
+            ) {
+                var loadedTx by remember(txId) { mutableStateOf<TransactionWithDetails?>(null) }
+                LaunchedEffect(txId) {
+                    if (txId > 0L) {
+                        loadedTx = repository.getTransactionById(txId)
+                    }
+                }
+
+                val fallbackEntity = remember(txId, txType, amount, accountId, categoryId, merchant, defaultNote, timestamp, isKnownRepeat) {
+                    TransactionEntity(
+                        id = txId,
+                        type = txType,
+                        amount = amount,
+                        accountId = accountId,
+                        categoryId = categoryId,
+                        payee = merchant,
+                        note = defaultNote,
+                        timestamp = timestamp,
+                        isAutoDetected = true,
+                        isConfirmed = isKnownRepeat,
+                        currencySymbol = settings.currencySymbol
+                    )
+                }
+
+                val effectiveDetails = loadedTx ?: TransactionWithDetails(
+                    transaction = fallbackEntity,
+                    account = accounts.firstOrNull { it.id == accountId },
+                    toAccount = null,
+                    category = categories.firstOrNull { it.id == categoryId }
+                )
+
+                val scope = rememberCoroutineScope()
+                var showFullEditor by remember(txId, isKnownRepeat) { mutableStateOf(!isKnownRepeat) }
+                var savingInProgress by remember(txId) { mutableStateOf(false) }
+
+                BackHandler {
+                    closePopupAndReturn()
+                }
+
+                AnimatedContent(
+                    targetState = showFullEditor,
+                    transitionSpec = {
+                        fadeIn(MoneyMotion.Tween180).togetherWith(fadeOut(MoneyMotion.Tween140))
+                    },
+                    label = "SmsPopupModeSwitch"
+                ) { fullMode ->
+                    if (fullMode) {
+                        TransactionEntryScreen(
+                            existing = effectiveDetails,
+                            initialType = txType,
+                            initialTimestamp = timestamp,
+                            initialAccountId = accountId,
+                            initialToAccountId = null,
+                            accounts = accounts,
+                            categories = categories,
+                            tags = tags,
+                            recentNotes = recentNotes,
+                            settings = settings,
+                            onSelectCurrency = settingsManager::setCurrency,
+                            onAddCategory = { n, icon, t, parent ->
+                                scope.launch {
+                                    val nextSeq = (categories.maxOfOrNull { it.orderSeq } ?: 0) + 1
+                                    repository.addCategory(
+                                        CategoryEntity(name = n.trim(), icon = icon, type = t, parentId = parent, orderSeq = nextSeq)
+                                    )
+                                }
+                            },
+                            onAddTag = { name ->
+                                scope.launch { repository.insertTag(name) }
+                            },
+                            onSave = { ex, t, amt, accId, toId, catId, sub, fee, n, desc, tgs, photo, rep, inst, bm, ts ->
+                                savingInProgress = true
+                                scope.launch {
+                                    val oldTx = ex ?: fallbackEntity
+                                    val updatedTx = oldTx.copy(
+                                        type = t,
+                                        amount = amt,
+                                        accountId = accId,
+                                        toAccountId = if (t == TransactionType.TRANSFER) toId else null,
+                                        categoryId = catId,
+                                        subcategoryName = sub,
+                                        feeAmount = fee,
+                                        payee = merchant,
+                                        note = n.trim(),
+                                        description = desc.trim(),
+                                        tags = tgs.trim(),
+                                        photoUri = photo,
+                                        repeatType = rep,
+                                        installmentMonths = inst,
+                                        isBookmarked = bm,
+                                        timestamp = ts,
+                                        isConfirmed = true,
+                                        isAutoDetected = true,
+                                        currencySymbol = settings.currencySymbol
+                                    )
+                                    if (oldTx.id != 0L) {
+                                        repository.updateTransaction(oldTx, updatedTx)
+                                    } else {
+                                        repository.saveTransaction(updatedTx)
+                                    }
+                                    if (t != TransactionType.TRANSFER) {
+                                        learningEngine.learnRule(
+                                            merchant = merchant,
+                                            categoryId = catId,
+                                            accountId = accId,
+                                            defaultNote = n.trim(),
+                                            subcategoryName = sub,
+                                            lastAmount = amt
+                                        )
+                                    }
+                                    closePopupAndReturn()
+                                }
+                            },
+                            onDelete = { tx ->
+                                savingInProgress = true
+                                scope.launch {
+                                    if (tx.id != 0L) repository.deleteTransaction(tx)
+                                    closePopupAndReturn()
+                                }
+                            },
+                            onDuplicate = {},
+                            onDismiss = {
+                                if (!savingInProgress) closePopupAndReturn()
+                            },
+                            isSmsReview = true,
+                            smsMerchant = merchant,
+                            smsCategoryPreselected = isKnownRepeat,
+                            smsSuffixToLink = accountSuffix,
+                            onLinkSuffixToAccount = { targetAccId, suffix ->
+                                scope.launch {
+                                    val acc = repository.getAccountById(targetAccId)
+                                    if (acc != null && acc.accountNumberSuffix.isNullOrBlank()) {
+                                        repository.updateAccount(acc.copy(accountNumberSuffix = suffix))
+                                    }
+                                }
+                            },
+                            onIgnore = {
+                                savingInProgress = true
+                                scope.launch {
+                                    if (effectiveDetails.transaction.id != 0L) {
+                                        repository.deleteTransaction(effectiveDetails.transaction)
+                                    }
+                                    learningEngine.markIgnored(merchant)
+                                    closePopupAndReturn()
+                                }
+                            }
+                        )
+                    } else {
+                        MinimalRepeatSmsPopup(
+                            txDetails = effectiveDetails,
+                            merchant = merchant,
+                            accountSuffix = accountSuffix,
+                            settings = settings,
+                            onSave = { updatedNote, updatedDesc, linkSuffix ->
+                                savingInProgress = true
+                                scope.launch {
+                                    val oldTx = effectiveDetails.transaction
+                                    val newTx = oldTx.copy(
+                                        note = updatedNote.trim(),
+                                        description = updatedDesc.trim(),
+                                        isConfirmed = true
+                                    )
+                                    if (oldTx.id != 0L) {
+                                        repository.updateTransaction(oldTx, newTx)
+                                    } else {
+                                        repository.saveTransaction(newTx)
+                                    }
+                                    learningEngine.learnRule(
+                                        merchant = merchant,
+                                        categoryId = oldTx.categoryId,
+                                        accountId = oldTx.accountId,
+                                        defaultNote = updatedNote.trim(),
+                                        subcategoryName = oldTx.subcategoryName,
+                                        lastAmount = oldTx.amount
+                                    )
+                                    if (linkSuffix && !accountSuffix.isNullOrBlank()) {
+                                        val acc = repository.getAccountById(oldTx.accountId)
+                                        if (acc != null && acc.accountNumberSuffix.isNullOrBlank()) {
+                                            repository.updateAccount(acc.copy(accountNumberSuffix = accountSuffix))
+                                        }
+                                    }
+                                    closePopupAndReturn()
+                                }
+                            },
+                            onFullEdit = { showFullEditor = true },
+                            onIgnoreFuture = {
+                                savingInProgress = true
+                                scope.launch {
+                                    if (effectiveDetails.transaction.id != 0L) {
+                                        repository.deleteTransaction(effectiveDetails.transaction)
+                                    }
+                                    learningEngine.markIgnored(merchant)
+                                    closePopupAndReturn()
+                                }
+                            },
+                            onCloseKeepSaved = { closePopupAndReturn() }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        activeIntentState.value = intent
+    }
+
+    private fun closePopupAndReturn() {
+        // Isolated taskAffinity="" + singleInstance ensures finishing removes only the popup task
+        // and returns directly to the previous foreground app (e.g. UPI app).
+        finishAndRemoveTask()
+    }
+}
+
+@Composable
+private fun MinimalRepeatSmsPopup(
+    txDetails: TransactionWithDetails,
+    merchant: String,
+    accountSuffix: String?,
+    settings: AppSettings,
+    onSave: (note: String, description: String, linkSuffix: Boolean) -> Unit,
+    onFullEdit: () -> Unit,
+    onIgnoreFuture: () -> Unit,
+    onCloseKeepSaved: () -> Unit
+) {
+    val colors = LocalMoneyColors.current
+    val tx = txDetails.transaction
+    var noteText by remember(tx.id) { mutableStateOf(tx.note) }
+    var editingNote by remember(tx.id) { mutableStateOf(false) }
+    var descriptionText by remember(tx.id) { mutableStateOf(tx.description) }
+    var linkSuffix by remember { mutableStateOf(true) }
+    val descFocus = remember { FocusRequester() }
+
+    LaunchedEffect(tx.id) {
+        runCatching { descFocus.requestFocus() }
+    }
+
+    val amtColor = when (tx.type) {
+        TransactionType.INCOME -> colors.incomeColor
+        TransactionType.EXPENSE -> colors.expenseColor
+        TransactionType.TRANSFER -> colors.textPrimary
+    }
+    val dateLabel = remember(tx.timestamp) {
+        SimpleDateFormat("EEE, dd/MM/yy  h:mm a", Locale.ENGLISH).format(Date(tx.timestamp))
+    }
+
+    Surface(
+        color = colors.canvasBg,
+        modifier = Modifier.fillMaxSize()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .imePadding()
+                .padding(horizontal = 20.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                // Header
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.CheckCircle,
+                        contentDescription = null,
+                        tint = colors.incomeColor,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Auto-Saved Entry",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.incomeColor,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(onClick = onFullEdit) {
+                        Text("Full Edit", fontSize = 13.sp, color = colors.accent)
+                    }
+                    IconButton(onClick = onCloseKeepSaved, modifier = Modifier.size(34.dp)) {
+                        Icon(Icons.Outlined.Close, contentDescription = "Close", tint = colors.textMedium)
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                // Summary Card
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(colors.surfaceBg)
+                        .border(0.8.dp, colors.borderMain, RoundedCornerShape(12.dp))
+                        .padding(18.dp)
+                ) {
+                    Text(
+                        text = merchant,
+                        fontSize = 15.sp,
+                        color = colors.textMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = MainViewModel.formatMoney(tx.amount, settings),
+                        fontSize = 28.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = amtColor
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = dateLabel,
+                        fontSize = 12.sp,
+                        color = colors.textLight
+                    )
+
+                    Spacer(modifier = Modifier.height(14.dp))
+                    HorizontalDivider(thickness = 0.5.dp, color = colors.borderSub)
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        val catName = txDetails.category?.let { c ->
+                            listOfNotNull(c.name, tx.subcategoryName).joinToString(" / ")
+                        } ?: "Category"
+                        val accName = txDetails.account?.name ?: "Bank"
+
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(colors.canvasBg)
+                                .border(0.6.dp, colors.borderSub, RoundedCornerShape(6.dp))
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text(catName, fontSize = 12.sp, color = colors.textPrimary, fontWeight = FontWeight.Medium)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(colors.canvasBg)
+                                .border(0.6.dp, colors.borderSub, RoundedCornerShape(6.dp))
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
+                        ) {
+                            Text(accName, fontSize = 12.sp, color = colors.textPrimary, fontWeight = FontWeight.Medium)
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    // Note (optional inline edit)
+                    if (editingNote) {
+                        OutlinedTextField(
+                            value = noteText,
+                            onValueChange = { noteText = it },
+                            label = { Text("Note") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(colors.canvasBg)
+                                .clickable { editingNote = true }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Note: ${noteText.ifBlank { merchant }}",
+                                fontSize = 13.sp,
+                                color = colors.textPrimary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Icon(
+                                imageVector = Icons.Outlined.Edit,
+                                contentDescription = "Change Note",
+                                tint = colors.textMedium,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Change", fontSize = 12.sp, color = colors.accent)
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    OutlinedTextField(
+                        value = descriptionText,
+                        onValueChange = { descriptionText = it },
+                        label = { Text("Description (optional)") },
+                        placeholder = { Text("What was this payment for?") },
+                        minLines = 2,
+                        maxLines = 4,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(descFocus)
+                    )
+
+                    val acc = txDetails.account
+                    if (!accountSuffix.isNullOrBlank() && acc != null && acc.accountNumberSuffix.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { linkSuffix = !linkSuffix },
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(checked = linkSuffix, onCheckedChange = { linkSuffix = it })
+                            Text(
+                                text = "Link card/a/c ending $accountSuffix to ${acc.name}",
+                                fontSize = 12.sp,
+                                color = colors.textMedium
+                            )
+                        }
+                    }
+                }
+            }
+
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Button(
+                    onClick = { onSave(noteText, descriptionText, linkSuffix) },
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = Color.White),
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .pressBounce(0.96f)
+                ) {
+                    Text("Save", fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onIgnoreFuture,
+                        border = BorderStroke(0.8.dp, colors.borderMain),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(42.dp)
+                    ) {
+                        Text("Ignore Future", fontSize = 13.sp, color = colors.expenseColor)
+                    }
+                    OutlinedButton(
+                        onClick = onCloseKeepSaved,
+                        border = BorderStroke(0.8.dp, colors.borderMain),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(42.dp)
+                    ) {
+                        Text("Keep Saved", fontSize = 13.sp, color = colors.textPrimary)
+                    }
+                }
+            }
+        }
+    }
+}

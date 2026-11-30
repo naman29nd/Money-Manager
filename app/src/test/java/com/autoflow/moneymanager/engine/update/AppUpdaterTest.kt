@@ -1,0 +1,50 @@
+package com.autoflow.moneymanager.engine.update
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AppUpdaterTest {
+
+    @Test
+    fun testVersionComparison() {
+        assertTrue(AppUpdater.isNewerVersion("v1.0.1", "1.0.0"))
+        assertTrue(AppUpdater.isNewerVersion("v1.1.0", "1.0.9"))
+        assertTrue(AppUpdater.isNewerVersion("2.0.0", "1.9.9"))
+        assertFalse(AppUpdater.isNewerVersion("v1.0.0", "1.0.0"))
+        assertFalse(AppUpdater.isNewerVersion("1.0.0", "1.0.1"))
+    }
+
+    @Test
+    fun testParseReleaseJsonExtractsApkAsset() {
+        val sampleJson = """
+            {
+              "tag_name": "v1.0.2",
+              "name": "Money Manager v1.0.2",
+              "body": "- Home screen widgets\n- In-app updater",
+              "html_url": "https://github.com/naman29nd/Money-Manager/releases/tag/v1.0.2",
+              "published_at": "2026-11-28T14:00:00Z",
+              "assets": [
+                {
+                  "name": "notes.txt",
+                  "size": 120,
+                  "browser_download_url": "https://example.com/notes.txt"
+                },
+                {
+                  "name": "MoneyManager.apk",
+                  "size": 11534336,
+                  "browser_download_url": "https://github.com/naman29nd/Money-Manager/releases/download/v1.0.2/MoneyManager.apk"
+                }
+              ]
+            }
+        """.trimIndent()
+
+        val info = AppUpdater.parseReleaseJson(sampleJson)
+        assertEquals("v1.0.2", info.tagName)
+        assertEquals("1.0.2", info.versionName)
+        assertEquals("MoneyManager.apk", info.apkFileName)
+        assertEquals(11534336L, info.apkSizeBytes)
+        assertTrue(info.apkUrl!!.endsWith("MoneyManager.apk"))
+    }
+}

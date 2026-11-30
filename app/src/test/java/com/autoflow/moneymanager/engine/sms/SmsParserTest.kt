@@ -1,0 +1,164 @@
+package com.autoflow.moneymanager.engine.sms
+
+import com.autoflow.moneymanager.data.local.entity.TransactionType
+import org.junit.Assert.*
+import org.junit.Test
+
+class SmsParserTest {
+
+    @Test
+    fun testHdfcUpiDebit() {
+        val sms = "Rs. 450.00 debited from A/c XX1234 on 24-Oct-26 by UPI to Swiggy UPI Ref 123456. Avail Bal: Rs 15,200.00"
+        val parsed = SmsParser.parse(sms, "VK-HDFCBK")
+
+        assertNotNull(parsed)
+        assertEquals(450.0, parsed!!.amount, 0.001)
+        assertEquals(TransactionType.EXPENSE, parsed.type)
+        assertEquals("1234", parsed.accountSuffix)
+        assertEquals("HDFC", parsed.accountName)
+        assertEquals("Swiggy", parsed.merchant)
+        assertEquals(15200.0, parsed.balance!!, 0.001)
+    }
+
+    @Test
+    fun testIciciCreditCardSpend() {
+        val sms = "Spent Rs. 3,450.00 on your ICICI Bank Credit Card ending 9876 at AMAZON on 24-OCT-26. Avail Limit: Rs 95,000"
+        val parsed = SmsParser.parse(sms, "IM-ICICIB")
+
+        assertNotNull(parsed)
+        assertEquals(3450.0, parsed!!.amount, 0.001)
+        assertEquals(TransactionType.EXPENSE, parsed.type)
+        assertEquals("9876", parsed.accountSuffix)
+        assertEquals("ICICI", parsed.accountName)
+        assertEquals("Amazon", parsed.merchant)
+    }
+
+    @Test
+    fun testSbiSalaryCredit() {
+        val sms = "Account XX5678 credited with INR 75,000.00 on 24-Oct-26 towards SALARY. Bal Rs 1,12,000"
+        val parsed = SmsParser.parse(sms, "AD-SBINB")
+
+        assertNotNull(parsed)
+        assertEquals(75000.0, parsed!!.amount, 0.001)
+        assertEquals(TransactionType.INCOME, parsed.type)
+        assertEquals("5678", parsed.accountSuffix)
+        assertEquals("SBI", parsed.accountName)
+        assertEquals("Salary", parsed.merchant)
+        assertEquals(112000.0, parsed.balance!!, 0.001)
+    }
+
+    @Test
+    fun testHdfcCardNetflix() {
+        val sms = "Alert: INR 899.00 spent on HDFC Bank Card ending 1234 at NETFLIX. Bal: INR 12,000"
+        val parsed = SmsParser.parse(sms, "HDFCBK")
+
+        assertNotNull(parsed)
+        assertEquals(899.0, parsed!!.amount, 0.001)
+        assertEquals(TransactionType.EXPENSE, parsed.type)
+        assertEquals("1234", parsed.accountSuffix)
+        assertEquals("Netflix", parsed.merchant)
+    }
+
+    @Test
+    fun testUberRideDebit() {
+        val sms = "INR 350.00 debited from HDFC Bank A/c 1234 on 24-OCT-26 to UBER. Bal: INR 14,850"
+        val parsed = SmsParser.parse(sms, "HDFCBK")
+
+        assertNotNull(parsed)
+        assertEquals(350.0, parsed!!.amount, 0.001)
+        assertEquals(TransactionType.EXPENSE, parsed.type)
+        assertEquals("1234", parsed.accountSuffix)
+        assertEquals("Uber", parsed.merchant)
+    }
+
+    @Test
+    fun testBlinkitGroceriesPaid() {
+        val sms = "Paid Rs. 680.00 to Blinkit using UPI from Bank A/c 1234 ref 998877"
+        val parsed = SmsParser.parse(sms, "AXISBK")
+
+        assertNotNull(parsed)
+        assertEquals(680.0, parsed!!.amount, 0.001)
+        assertEquals(TransactionType.EXPENSE, parsed.type)
+        assertEquals("1234", parsed.accountSuffix)
+        assertEquals("Blinkit", parsed.merchant)
+    }
+
+    @Test
+    fun testOtpMessageIsIgnored() {
+        val otpSms = "Your OTP for login to netbanking is 849201. Do not share this OTP with anyone."
+        val parsed = SmsParser.parse(otpSms, "HDFCBK")
+        assertNull("OTP message must not be parsed as transaction", parsed)
+    }
+
+    @Test
+    fun testNonFinancialMessageIsIgnored() {
+        val spamSms = "Get flat 50% discount on your next pizza order today! Use coupon PIZZA50 now."
+        val parsed = SmsParser.parse(spamSms, "DOMINOS")
+        assertNull("Marketing spam message must not be parsed as transaction", parsed)
+    }
+
+    @Test
+    fun testAtmCashWithdrawal() {
+        val sms = "Your A/c XX1234 is debited for Rs 2,000.00 on 24-Oct-26 by ATM WDL. Avail Bal: Rs 8,000.00"
+        val parsed = SmsParser.parse(sms, "HDFCBK")
+
+        assertNotNull(parsed)
+        assertEquals(2000.0, parsed!!.amount, 0.001)
+        assertEquals(TransactionType.EXPENSE, parsed.type)
+        assertEquals("1234", parsed.accountSuffix)
+    }
+
+    @Test
+    fun testRefundIncome() {
+        val sms = "INR 1,200.00 refunded to your Account XX1234 for cancelled order on 24-Oct-26"
+        val parsed = SmsParser.parse(sms, "HDFCBK")
+
+        assertNotNull(parsed)
+        assertEquals(1200.0, parsed!!.amount, 0.001)
+        assertEquals(TransactionType.INCOME, parsed.type)
+        assertEquals("1234", parsed.accountSuffix)
+    }
+
+    @Test
+    fun testIdfcFirstCreditCardSms() {
+        val sms = "INR 1,450.00 spent on IDFC FIRST Credit Card XX4321 at BLINKIT on 28-Nov-26"
+        val parsed = SmsParser.parse(sms, "IDFCBK")
+
+        assertNotNull(parsed)
+        assertEquals(1450.0, parsed!!.amount, 0.001)
+        assertEquals(TransactionType.EXPENSE, parsed.type)
+        assertEquals("4321", parsed.accountSuffix)
+        assertEquals(true, parsed.isCard)
+    }
+
+    @Test
+    fun testSbiTrfToMerchant() {
+        val sms = "Dear SBI User, your A/c X1234-debited by Rs.250.0 on 28Nov26 trf to ZOMATO Refno 632819"
+        val parsed = SmsParser.parse(sms, "SBIINB")
+
+        assertNotNull(parsed)
+        assertEquals(250.0, parsed!!.amount, 0.001)
+        assertEquals(TransactionType.EXPENSE, parsed.type)
+        assertEquals("1234", parsed.accountSuffix)
+        assertEquals(true, parsed.merchant?.contains("ZOMATO", ignoreCase = true) == true)
+    }
+
+    @Test
+    fun testUpiSemicolonCreditedMerchant() {
+        val sms = "Sent Rs.320.00 from HDFC Bank A/C *9876 on 28/11/26; SHARMA KIRANA credited. Ref 12345"
+        val parsed = SmsParser.parse(sms, "HDFCBK")
+
+        assertNotNull(parsed)
+        assertEquals(320.0, parsed!!.amount, 0.001)
+        assertEquals(TransactionType.EXPENSE, parsed.type)
+        assertEquals(true, parsed.merchant?.contains("SHARMA KIRANA", ignoreCase = true) == true)
+    }
+
+    @Test
+    fun testPromoSpamRejected() {
+        val sms = "Congrats! Pre-approved loan up to Rs. 5,00,000 offered now. Apply today to win cashback!"
+        val parsed = SmsParser.parse(sms, "PROMO")
+
+        assertNull(parsed)
+    }
+}

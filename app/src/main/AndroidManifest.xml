@@ -1,0 +1,180 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.RECEIVE_SMS" />
+    <uses-permission android:name="android.permission.READ_SMS" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <application
+        android:name=".MoneyManagerApp"
+        android:allowBackup="true"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.MoneyManager">
+
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.MoneyManager"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="com.autoflow.moneymanager.ACTION_EDIT_TRANSACTION" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".ui.screens.sms.SmsPopupActivity"
+            android:exported="false"
+            android:taskAffinity=""
+            android:launchMode="singleInstance"
+            android:excludeFromRecents="true"
+            android:showOnLockScreen="true"
+            android:theme="@style/Theme.MoneyManager"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- Single Unified Broadcast Receiver for Incoming SMS -->
+        <receiver
+            android:name=".engine.SmsReceiver"
+            android:exported="true"
+            android:permission="android.permission.BROADCAST_SMS">
+            <intent-filter android:priority="1000">
+                <action android:name="android.provider.Telephony.SMS_RECEIVED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Daily fixed reminders (9:00 PM pending SMS check & 9:30 PM cash reminder) -->
+        <receiver
+            android:name=".receiver.DailyReminderReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".receiver.BootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Broadcast Receiver for Notification Action Buttons [✓ Yes] and [Dismiss] -->
+        <receiver
+            android:name=".engine.ConfirmTransactionReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.autoflow.moneymanager.ACTION_CONFIRM_TRANSACTION" />
+                <action android:name="com.autoflow.moneymanager.ACTION_DISMISS_NOTIFICATION" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".receiver.TransactionActionReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.autoflow.moneymanager.ACTION_CONFIRM_TRANSACTION" />
+                <action android:name="com.autoflow.moneymanager.ACTION_DISMISS_NOTIFICATION" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".receiver.TestSmsReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.autoflow.moneymanager.SIMULATE_SMS" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Home-Screen Widget Configuration Activity -->
+        <activity
+            android:name=".ui.widget.WidgetConfigActivity"
+            android:exported="true"
+            android:theme="@style/Theme.MoneyManager">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
+        <!-- Scrollable Collection Service for Accounts & Recent Feed Widgets -->
+        <service
+            android:name=".ui.widget.WidgetRemoteViewsService"
+            android:exported="false"
+            android:permission="android.permission.BIND_REMOTEVIEWS" />
+
+        <!-- 1. Quick-Add Widget (1x1 to 4x1 resizable) -->
+        <receiver
+            android:name=".ui.widget.QuickAddWidgetProvider"
+            android:exported="true"
+            android:label="Money Quick Add">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_quick_add" />
+        </receiver>
+
+        <!-- 2. Daily & Monthly Pulse Summary Widget (4x1 / 4x2 resizable) -->
+        <receiver
+            android:name=".ui.widget.PulseSummaryWidgetProvider"
+            android:exported="true"
+            android:label="Monthly &amp; Today Pulse">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_pulse" />
+        </receiver>
+
+        <!-- 3. Accounts Snapshot Widget (4x2 resizable) -->
+        <receiver
+            android:name=".ui.widget.AccountsWidgetProvider"
+            android:exported="true"
+            android:label="Accounts Snapshot">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_accounts" />
+        </receiver>
+
+        <!-- 4. Recent Entries / Cash Feed Widget (4x2 / 4x3 resizable) -->
+        <receiver
+            android:name=".ui.widget.RecentFeedWidgetProvider"
+            android:exported="true"
+            android:label="Recent Cash &amp; Entries">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_info_recent" />
+        </receiver>
+
+    </application>
+
+</manifest>

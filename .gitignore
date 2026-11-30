@@ -1,0 +1,34 @@
+# Built artifacts & Gradle caches
+.gradle/
+.kotlin/
+build/
+app/build/
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# Signing keystores & secrets (MUST stay private)
+*.jks
+*.keystore
+*.p12
+local.properties
+
+# Personal backups & reverse-engineering reference files
+*.mmbak
+Apktool/
+original_realbyte_apk/
+analysis/
+rea/
+.stitch/
+.stitch.json
+.agents/
+*.png
+*.jpg
+*.jpeg
+
+# macOS / IDE metadata & scratch notes
+.DS_Store
+.idea/
+*.iml
+app/transcript_rea_video.txt

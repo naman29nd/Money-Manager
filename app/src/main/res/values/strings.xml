@@ -1,0 +1,7 @@
+<resources>
+    <string name="app_name">Money Manager</string>
+    <string name="widget_desc_quick_add">1x1 / 4x1 shortcuts for + Cash, + Expense, + Income, Transfer &amp; Bookmarks</string>
+    <string name="widget_desc_pulse">Monthly Income, Expenses, Net, Today\'s Spend &amp; Pending SMS count</string>
+    <string name="widget_desc_accounts">Live balances for your selected Cash, Bank &amp; Card accounts</string>
+    <string name="widget_desc_recent">Recent transactions or Cash-only feed with quick + Cash button</string>
+</resources>
