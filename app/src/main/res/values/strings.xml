@@ -4,4 +4,6 @@
     <string name="widget_desc_pulse">Monthly Income, Expenses, Net, Today\'s Spend &amp; Pending SMS count</string>
     <string name="widget_desc_accounts">Live balances for your selected Cash, Bank &amp; Card accounts</string>
     <string name="widget_desc_recent">Recent transactions or Cash-only feed with quick + Cash button</string>
+    <string name="upi_service_label">Money Manager UPI Note Reader</string>
+    <string name="upi_accessibility_description">Optional: Reads only payment notes you type in selected UPI and bank apps before paying, so Money Manager pre-fills Description or Note automatically. Never reads PINs, OTPs, or chats.</string>
 </resources>

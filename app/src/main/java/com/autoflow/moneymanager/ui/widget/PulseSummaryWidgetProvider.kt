@@ -69,9 +69,15 @@ class PulseSummaryWidgetProvider : AppWidgetProvider() {
             val (dayStart, dayEnd) = WidgetDateHelper.dayWindow(now)
 
             val monthIncome = repo.getConfirmedTotalByTypeBetween(TransactionType.INCOME, monthStart, monthEnd)
-            val monthExpense = repo.getConfirmedTotalByTypeBetween(TransactionType.EXPENSE, monthStart, monthEnd)
+            val monthTransferExp = if (settings.transferAsExpense) {
+                repo.getConfirmedTotalByTypeBetween(TransactionType.TRANSFER, monthStart, monthEnd)
+            } else 0.0
+            val monthExpense = repo.getConfirmedTotalByTypeBetween(TransactionType.EXPENSE, monthStart, monthEnd) + monthTransferExp
             val monthNet = monthIncome - monthExpense
-            val todayExpense = repo.getConfirmedTotalByTypeBetween(TransactionType.EXPENSE, dayStart, dayEnd)
+            val todayTransferExp = if (settings.transferAsExpense) {
+                repo.getConfirmedTotalByTypeBetween(TransactionType.TRANSFER, dayStart, dayEnd)
+            } else 0.0
+            val todayExpense = repo.getConfirmedTotalByTypeBetween(TransactionType.EXPENSE, dayStart, dayEnd) + todayTransferExp
             val pendingCount = repo.getPendingTransactionsCount()
             val periodTitle = SimpleDateFormat("MMM yyyy", Locale.ENGLISH).format(Date(now))
 

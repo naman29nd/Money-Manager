@@ -48,6 +48,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -97,6 +98,7 @@ class SmsPopupActivity : ComponentActivity() {
         private const val EXTRA_ACCOUNT_ID = "extra_account_id"
         private const val EXTRA_CATEGORY_ID = "extra_category_id"
         private const val EXTRA_DEFAULT_NOTE = "extra_default_note"
+        private const val EXTRA_DEFAULT_DESC = "extra_default_desc"
         private const val EXTRA_ACCOUNT_SUFFIX = "extra_account_suffix"
         private const val EXTRA_TIMESTAMP = "extra_timestamp"
 
@@ -110,6 +112,7 @@ class SmsPopupActivity : ComponentActivity() {
             accountId: Long,
             categoryId: Long,
             defaultNote: String,
+            defaultDescription: String = "",
             accountSuffix: String?,
             timestamp: Long
         ): Intent {
@@ -125,6 +128,7 @@ class SmsPopupActivity : ComponentActivity() {
                 putExtra(EXTRA_ACCOUNT_ID, accountId)
                 putExtra(EXTRA_CATEGORY_ID, categoryId)
                 putExtra(EXTRA_DEFAULT_NOTE, defaultNote)
+                putExtra(EXTRA_DEFAULT_DESC, defaultDescription)
                 putExtra(EXTRA_ACCOUNT_SUFFIX, accountSuffix)
                 putExtra(EXTRA_TIMESTAMP, timestamp)
             }
@@ -160,6 +164,7 @@ class SmsPopupActivity : ComponentActivity() {
             val accountId = curIntent.getLongExtra(EXTRA_ACCOUNT_ID, 1L)
             val categoryId = curIntent.getLongExtra(EXTRA_CATEGORY_ID, 1L)
             val defaultNote = curIntent.getStringExtra(EXTRA_DEFAULT_NOTE) ?: ""
+            val defaultDesc = curIntent.getStringExtra(EXTRA_DEFAULT_DESC) ?: ""
             val accountSuffix = curIntent.getStringExtra(EXTRA_ACCOUNT_SUFFIX)
             val timestamp = curIntent.getLongExtra(EXTRA_TIMESTAMP, System.currentTimeMillis())
 
@@ -179,7 +184,7 @@ class SmsPopupActivity : ComponentActivity() {
                     }
                 }
 
-                val fallbackEntity = remember(txId, txType, amount, accountId, categoryId, merchant, defaultNote, timestamp, isKnownRepeat) {
+                val fallbackEntity = remember(txId, txType, amount, accountId, categoryId, merchant, defaultNote, defaultDesc, timestamp, isKnownRepeat) {
                     TransactionEntity(
                         id = txId,
                         type = txType,
@@ -188,6 +193,7 @@ class SmsPopupActivity : ComponentActivity() {
                         categoryId = categoryId,
                         payee = merchant,
                         note = defaultNote,
+                        description = defaultDesc,
                         timestamp = timestamp,
                         isAutoDetected = true,
                         isConfirmed = isKnownRepeat,
@@ -217,8 +223,9 @@ class SmsPopupActivity : ComponentActivity() {
                     },
                     label = "SmsPopupModeSwitch"
                 ) { fullMode ->
-                    if (fullMode) {
-                        TransactionEntryScreen(
+                    key(txId, isKnownRepeat) {
+                        if (fullMode) {
+                            TransactionEntryScreen(
                             existing = effectiveDetails,
                             initialType = txType,
                             initialTimestamp = timestamp,
@@ -368,6 +375,7 @@ class SmsPopupActivity : ComponentActivity() {
                             },
                             onCloseKeepSaved = { closePopupAndReturn() }
                         )
+                    }
                     }
                 }
             }

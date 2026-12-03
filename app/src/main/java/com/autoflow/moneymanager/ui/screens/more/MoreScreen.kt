@@ -1,6 +1,7 @@
 package com.autoflow.moneymanager.ui.screens.more
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -10,6 +11,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import com.autoflow.moneymanager.engine.SmsPipelineProcessor
+import com.autoflow.moneymanager.engine.upi.UpiAppCatalog
+import com.autoflow.moneymanager.engine.upi.UpiNoteAccessibilityService
 import com.autoflow.moneymanager.engine.update.AppUpdater
 import com.autoflow.moneymanager.engine.update.GitHubReleaseInfo
 import com.autoflow.moneymanager.engine.update.UpdateCheckResult
@@ -65,6 +68,7 @@ import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -77,6 +81,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -93,6 +98,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.autoflow.moneymanager.data.local.AppSettings
 import com.autoflow.moneymanager.data.local.CurrencyOption
 import com.autoflow.moneymanager.data.local.SUPPORTED_CURRENCIES
@@ -208,6 +216,17 @@ fun MoreScreen(
                     settings = settings,
                     pendingSmsCount = pendingSmsCount,
                     onToggleAutoSms = { enabled -> settingsManager.update { it.copy(autoSmsAlertsEnabled = enabled) } },
+                    onToggleUpiNoteCapture = { enabled -> settingsManager.update { it.copy(upiNoteCaptureEnabled = enabled) } },
+                    onToggleCustomUpiPackage = { pkg ->
+                        settingsManager.update { cur ->
+                            val nextSet = if (pkg in cur.customUpiPackages) {
+                                cur.customUpiPackages - pkg
+                            } else {
+                                cur.customUpiPackages + pkg
+                            }
+                            cur.copy(customUpiPackages = nextSet)
+                        }
+                    },
                     onOpenPendingReviews = onOpenPendingReviews,
                     onDeleteRule = onDeleteRule,
                     onBack = { activeSubPage = MoreSubPage.NONE }
@@ -562,7 +581,7 @@ private fun ConfigurationSubPage(
                                 .background(accentForName(sName))
                                 .border(
                                     width = if (settings.themeColor == sName) 3.dp else 0.dp,
-                                    color = Color.White,
+                                    color = if (settings.themeColor == sName) colors.textPrimary else Color.Transparent,
                                     shape = CircleShape
                                 )
                                 .clickable {
@@ -880,18 +899,35 @@ private fun SmsRulesSubPage(
     settings: AppSettings,
     pendingSmsCount: Int,
     onToggleAutoSms: (Boolean) -> Unit,
+    onToggleUpiNoteCapture: (Boolean) -> Unit,
+    onToggleCustomUpiPackage: (String) -> Unit,
     onOpenPendingReviews: () -> Unit,
     onDeleteRule: (Long) -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val colors = LocalMoneyColors.current
     val catMap = remember(categories) { categories.associateBy { it.id } }
 
     var smsGranted by remember { mutableStateOf(hasSmsPermissions(context)) }
     var notifGranted by remember { mutableStateOf(hasNotificationPermission(context)) }
-    val overlayGranted = hasOverlayPermission(context)
+    var overlayGranted by remember { mutableStateOf(hasOverlayPermission(context)) }
+    var upiServiceEnabled by remember { mutableStateOf(UpiNoteAccessibilityService.isServiceEnabled(context)) }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                smsGranted = hasSmsPermissions(context)
+                notifGranted = hasNotificationPermission(context)
+                overlayGranted = hasOverlayPermission(context)
+                upiServiceEnabled = UpiNoteAccessibilityService.isServiceEnabled(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val permLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -901,6 +937,8 @@ private fun SmsRulesSubPage(
     }
 
     var showTestDialog by remember { mutableStateOf(false) }
+    var showAccessibilityGuideDialog by remember { mutableStateOf(false) }
+    var showUpiAppsPickerDialog by remember { mutableStateOf(false) }
 
     val learnedRules = remember(rules) { rules.filter { !it.isIgnored } }
     val ignoredRules = remember(rules) { rules.filter { it.isIgnored } }
@@ -924,6 +962,31 @@ private fun SmsRulesSubPage(
                         onClick = onOpenPendingReviews
                     )
                 }
+            }
+
+            item {
+                SectionTitle("UPI Payment Note Capture")
+                SettingToggleRow(
+                    title = "Auto-capture UPI Payment Notes",
+                    checked = settings.upiNoteCaptureEnabled,
+                    onCheckedChange = { enabled ->
+                        onToggleUpiNoteCapture(enabled)
+                        if (enabled && !upiServiceEnabled) {
+                            showAccessibilityGuideDialog = true
+                        }
+                    }
+                )
+                SettingRow(
+                    title = "UPI Note Accessibility Reader",
+                    value = if (upiServiceEnabled) "Enabled (Active in RAM)" else "Tap for 2-step setup",
+                    titleColor = if (upiServiceEnabled) colors.textPrimary else colors.expenseColor,
+                    onClick = { showAccessibilityGuideDialog = true }
+                )
+                SettingRow(
+                    title = "Covered UPI & Banking Apps",
+                    value = "${UpiAppCatalog.DEFAULT_APPS.size} built-in + ${settings.customUpiPackages.size} custom",
+                    onClick = { showUpiAppsPickerDialog = true }
+                )
             }
 
             item {
@@ -1078,6 +1141,125 @@ private fun SmsRulesSubPage(
             },
             dismissButton = {
                 TextButton(onClick = { showTestDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showAccessibilityGuideDialog) {
+        AlertDialog(
+            onDismissRequest = { showAccessibilityGuideDialog = false },
+            title = { Text("Enable UPI Note Reader", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Reads only payment memos in selected UPI/bank apps (held 3 min in RAM) to auto-fill Description on repeat merchants and Note on new ones.",
+                        fontSize = 13.sp,
+                        color = colors.textMedium,
+                        lineHeight = 18.sp
+                    )
+                    Text(
+                        "Android 13+ sideloaded setup:\n1. Open App Info → tap ⋮ (top right) → Allow restricted settings.\n2. Open Accessibility → Money Manager UPI Note Reader → Turn On.",
+                        fontSize = 12.5.sp,
+                        color = colors.textPrimary,
+                        lineHeight = 18.sp
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    UpiNoteAccessibilityService.openAppDetailsForRestrictedSettings(context)
+                }) {
+                    Text("1. Allow Restricted", color = colors.textStrong)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showAccessibilityGuideDialog = false
+                    UpiNoteAccessibilityService.openAccessibilitySettings(context)
+                }) {
+                    Text("2. Open Accessibility", color = colors.accent, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        )
+    }
+
+    if (showUpiAppsPickerDialog) {
+        val installedOtherApps = remember {
+            val pm = context.packageManager
+            val mainIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            pm.queryIntentActivities(mainIntent, 0)
+                .mapNotNull { ri ->
+                    val pkg = ri.activityInfo?.packageName ?: return@mapNotNull null
+                    if (pkg == context.packageName || pkg in UpiAppCatalog.DEFAULT_PACKAGE_SET) return@mapNotNull null
+                    val label = ri.loadLabel(pm)?.toString().orEmpty().ifBlank { pkg }
+                    pkg to label
+                }
+                .distinctBy { it.first }
+                .sortedBy { it.second.lowercase(Locale.ENGLISH) }
+        }
+        var searchApp by remember { mutableStateOf("") }
+        val filteredApps = remember(installedOtherApps, searchApp) {
+            val q = searchApp.trim().lowercase(Locale.ENGLISH)
+            if (q.isEmpty()) installedOtherApps
+            else installedOtherApps.filter { (pkg, lbl) ->
+                lbl.lowercase(Locale.ENGLISH).contains(q) || pkg.lowercase(Locale.ENGLISH).contains(q)
+            }
+        }
+
+        AlertDialog(
+            onDismissRequest = { showUpiAppsPickerDialog = false },
+            title = { Text("Covered UPI & Banking Apps", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
+            text = {
+                Column(modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
+                    OutlinedTextField(
+                        value = searchApp,
+                        onValueChange = { searchApp = it },
+                        label = { Text("Search installed apps") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    LazyColumn(modifier = Modifier.weight(1f, fill = false)) {
+                        item {
+                            Text(
+                                "Built-in (${UpiAppCatalog.DEFAULT_APPS.size}): ${UpiAppCatalog.DEFAULT_APPS.map { it.displayName }.distinct().joinToString(", ")}",
+                                fontSize = 12.sp,
+                                color = colors.textMedium,
+                                lineHeight = 17.sp,
+                                modifier = Modifier.padding(vertical = 6.dp)
+                            )
+                            HorizontalDivider(thickness = 0.5.dp, color = colors.borderMain)
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                "Add extra bank / UPI apps:",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = colors.textPrimary
+                            )
+                        }
+                        items(filteredApps, key = { it.first }) { (pkg, label) ->
+                            val checked = pkg in settings.customUpiPackages
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onToggleCustomUpiPackage(pkg) }
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Checkbox(checked = checked, onCheckedChange = { onToggleCustomUpiPackage(pkg) })
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(label, fontSize = 13.sp, color = colors.textPrimary)
+                                    Text(pkg, fontSize = 10.5.sp, color = colors.textLight)
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showUpiAppsPickerDialog = false }) {
+                    Text("Done", color = colors.accent, fontWeight = FontWeight.SemiBold)
+                }
             }
         )
     }
@@ -1361,12 +1543,19 @@ private fun AppUpdateSubPage(onBack: () -> Unit) {
                             }
 
                             if (isDownloading) {
-                                val fraction = if (totalBytes > 0L) (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
-                                LinearProgressIndicator(
-                                    progress = { fraction },
-                                    color = colors.accent,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
+                                if (totalBytes > 0L) {
+                                    val fraction = (downloadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+                                    LinearProgressIndicator(
+                                        progress = { fraction },
+                                        color = colors.accent,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                } else {
+                                    LinearProgressIndicator(
+                                        color = colors.accent,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
                                 val dlMb = AppUpdater.formatBytes(downloadedBytes)
                                 val totMb = AppUpdater.formatBytes(totalBytes)
                                 Text(

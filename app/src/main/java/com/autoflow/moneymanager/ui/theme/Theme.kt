@@ -35,9 +35,9 @@ data class MoneyThemeColors(
 
 val LocalMoneyColors = staticCompositionLocalOf { MoneyThemeColors() }
 
-fun accentForName(name: String): Color = when (name.uppercase()) {
+fun accentForName(name: String, darkTheme: Boolean = false): Color = when (name.uppercase()) {
     "BLUE" -> BlueThemeAccent
-    "BLACK" -> BlackThemeAccent
+    "BLACK" -> if (darkTheme) Color(0xFF626D8A) else BlackThemeAccent
     "GREEN" -> GreenThemeAccent
     "PINK" -> PinkThemeAccent
     else -> ActiveCoral
@@ -50,7 +50,7 @@ fun MoneyManagerTheme(
     invertColors: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    val accent = accentForName(themeAccentName)
+    val accent = accentForName(themeAccentName, darkTheme)
     val incomeCol = if (invertColors) ExpenseRed else IncomeBlue
     val expenseCol = if (invertColors) IncomeBlue else ExpenseRed
 

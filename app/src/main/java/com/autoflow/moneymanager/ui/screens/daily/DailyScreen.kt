@@ -270,7 +270,11 @@ fun TransactionListRow(
     }
 
     val rowBg by animateColorAsState(
-        targetValue = if (isSelected) Color(0xFFEAEAF5) else colors.surfaceBg,
+        targetValue = if (isSelected) {
+            if (colors.isDark) Color(0xFF2B314E) else Color(0xFFEAEAF5)
+        } else {
+            colors.surfaceBg
+        },
         animationSpec = MoneyMotion.TweenColor220,
         label = "TxRowSelectBg"
     )

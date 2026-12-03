@@ -111,6 +111,7 @@ import com.autoflow.moneymanager.data.local.entity.TransactionWithDetails
 import com.autoflow.moneymanager.ui.theme.KeypadHeaderBlack
 import com.autoflow.moneymanager.ui.theme.LocalMoneyColors
 import com.autoflow.moneymanager.ui.theme.MoneyMotion
+import com.autoflow.moneymanager.ui.theme.TextReversal
 import com.autoflow.moneymanager.ui.theme.pressBounce
 import com.autoflow.moneymanager.ui.theme.rememberActiveSnapshot
 import com.autoflow.moneymanager.ui.viewmodel.MainViewModel
@@ -263,6 +264,12 @@ fun TransactionEntryScreen(
         TransactionType.INCOME -> colors.incomeColor
         TransactionType.EXPENSE -> colors.expenseColor
         TransactionType.TRANSFER -> colors.textPrimary
+    }
+
+    val typeButtonBg = when (txType) {
+        TransactionType.INCOME -> colors.incomeColor
+        TransactionType.EXPENSE -> colors.expenseColor
+        TransactionType.TRANSFER -> if (colors.isDark) Color(0xFF454C63) else TextReversal
     }
 
     val titleText = when (txType) {
@@ -919,7 +926,7 @@ fun TransactionEntryScreen(
                                 .height(44.dp)
                                 .pressBounce(0.96f)
                                 .clip(RoundedCornerShape(6.dp))
-                                .background(typeAccent)
+                                .background(typeButtonBg)
                                 .clickable { triggerSave(keepAdding = false) },
                             contentAlignment = Alignment.Center
                         ) {
@@ -975,7 +982,7 @@ fun TransactionEntryScreen(
                             val isFee = panelField == EntryFieldFocus.FEE
                             DockedAmountKeypad(
                                 headerLabel = if (isFee) "Fees" else "Amount",
-                                accentColor = typeAccent,
+                                accentColor = typeButtonBg,
                                 isCalculatorMode = isCalculatorMode,
                                 onToggleCalculator = { isCalculatorMode = !isCalculatorMode },
                                 onOpenCurrency = { showCurrencyDialog = true },
@@ -1237,7 +1244,7 @@ private fun DockedAmountKeypad(
                     Icon(
                         imageVector = Icons.Outlined.Calculate,
                         contentDescription = "Keypad",
-                        tint = accentColor,
+                        tint = if (accentColor == TextReversal) Color.White else accentColor,
                         modifier = Modifier.size(19.dp)
                     )
                 }

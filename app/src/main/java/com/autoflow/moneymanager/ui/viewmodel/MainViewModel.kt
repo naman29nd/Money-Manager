@@ -747,7 +747,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             root.put("accounts", accArr)
 
             val txArr = JSONArray()
-            allTransactions.value.forEach { d ->
+            allTransactions.value.filter { it.transaction.isConfirmed }.forEach { d ->
                 val t = d.transaction
                 txArr.put(JSONObject().apply {
                     put("type", t.type.name)

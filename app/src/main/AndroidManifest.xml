@@ -8,8 +8,16 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
 
     <application
         android:name=".MoneyManagerApp"
@@ -92,7 +100,7 @@
 
         <receiver
             android:name=".receiver.TransactionActionReceiver"
-            android:exported="true">
+            android:exported="false">
             <intent-filter>
                 <action android:name="com.autoflow.moneymanager.ACTION_CONFIRM_TRANSACTION" />
                 <action android:name="com.autoflow.moneymanager.ACTION_DISMISS_NOTIFICATION" />
@@ -122,6 +130,20 @@
             android:name=".ui.widget.WidgetRemoteViewsService"
             android:exported="false"
             android:permission="android.permission.BIND_REMOTEVIEWS" />
+
+        <!-- Opt-in AccessibilityService for capturing typed payment notes in UPI/banking apps -->
+        <service
+            android:name=".engine.upi.UpiNoteAccessibilityService"
+            android:exported="true"
+            android:label="@string/upi_service_label"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/upi_accessibility_config" />
+        </service>
 
         <!-- 1. Quick-Add Widget (1x1 to 4x1 resizable) -->
         <receiver

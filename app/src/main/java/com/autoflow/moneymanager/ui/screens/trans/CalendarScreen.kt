@@ -146,7 +146,7 @@ private fun CalendarDayBox(
 
     val dayTextColor = when {
         cell.isToday -> Color.White
-        !cell.isCurrentMonth -> Color(0xFFBDBDC2)
+        !cell.isCurrentMonth -> if (colors.isDark) Color(0xFF5D6270) else Color(0xFFBDBDC2)
         cell.dayOfWeek == Calendar.SUNDAY -> CalendarSunRed
         cell.dayOfWeek == Calendar.SATURDAY -> CalendarSatBlue
         else -> colors.textPrimary

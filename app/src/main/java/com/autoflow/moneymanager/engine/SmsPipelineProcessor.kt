@@ -72,9 +72,12 @@ object SmsPipelineProcessor {
         }
 
         val categories = repo.getAllCategoriesList()
+        val capturedUpiNote = if (settings.upiNoteCaptureEnabled) {
+            com.autoflow.moneymanager.engine.upi.UpiNoteBuffer.consumeMatch(parsed.amount)?.note.orEmpty()
+        } else ""
 
         if (matchedRule != null) {
-            // Case C: Repeat merchant -> auto-save immediately with blank description!
+            // Case C: Repeat merchant -> auto-save immediately; put captured UPI note in Description (Option B)
             val category = categories.firstOrNull { it.id == matchedRule.categoryId && it.type == parsed.type }
                 ?: categories.firstOrNull { it.id == matchedRule.categoryId }
                 ?: pickFallbackCategory(categories, parsed.type)
@@ -94,7 +97,7 @@ object SmsPipelineProcessor {
                 subcategoryName = matchedRule.subcategoryName,
                 payee = parsed.merchant,
                 note = autoNote,
-                description = "",
+                description = capturedUpiNote,
                 timestamp = parsed.timestamp,
                 smsRaw = smsBody,
                 smsSender = sender,
@@ -120,10 +123,11 @@ object SmsPipelineProcessor {
                 account = preferredAccount,
                 category = category,
                 defaultNote = autoNote,
+                defaultDescription = capturedUpiNote,
                 currencySymbol = settings.currencySymbol
             )
         } else {
-            // Case B: Brand-new merchant -> save as unconfirmed Pending SMS Review & launch full entry popup
+            // Case B: Brand-new merchant -> put captured UPI note in Note (Option B) & launch full entry popup
             val fallbackCat = pickFallbackCategory(categories, parsed.type)
             val pendingTx = TransactionEntity(
                 type = parsed.type,
@@ -131,7 +135,7 @@ object SmsPipelineProcessor {
                 accountId = resolution.account.id,
                 categoryId = fallbackCat.id,
                 payee = parsed.merchant,
-                note = "",
+                note = capturedUpiNote,
                 description = "",
                 timestamp = parsed.timestamp,
                 smsRaw = smsBody,
@@ -149,7 +153,8 @@ object SmsPipelineProcessor {
                 parsed = parsed,
                 account = resolution.account,
                 category = fallbackCat,
-                defaultNote = "",
+                defaultNote = capturedUpiNote,
+                defaultDescription = "",
                 currencySymbol = settings.currencySymbol
             )
         }
@@ -222,6 +227,7 @@ object SmsPipelineProcessor {
         account: AccountEntity,
         category: CategoryEntity,
         defaultNote: String,
+        defaultDescription: String,
         currencySymbol: String
     ) {
         com.autoflow.moneymanager.ui.widget.MoneyWidgetUpdater.refreshAll(context)
@@ -235,6 +241,7 @@ object SmsPipelineProcessor {
             accountId = account.id,
             categoryId = category.id,
             defaultNote = defaultNote,
+            defaultDescription = defaultDescription,
             accountSuffix = parsed.accountSuffix,
             timestamp = parsed.timestamp
         )
