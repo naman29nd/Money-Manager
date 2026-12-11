@@ -24,9 +24,7 @@ data class AppSettings(
     val transferAsExpense: Boolean = false,
     val autoSmsAlertsEnabled: Boolean = true,
     val showTimeInList: Boolean = true,
-    val hasAcceptedTerms: Boolean = false,
-    val upiNoteCaptureEnabled: Boolean = false,
-    val customUpiPackages: Set<String> = emptySet()
+    val hasAcceptedTerms: Boolean = false
 )
 
 data class CurrencyOption(
@@ -85,13 +83,7 @@ class SettingsManager(context: Context) {
             transferAsExpense = prefs.getBoolean("transfer_as_expense", false),
             autoSmsAlertsEnabled = prefs.getBoolean("auto_sms_alerts_enabled", true),
             showTimeInList = prefs.getBoolean("show_time_in_list", true),
-            hasAcceptedTerms = prefs.getBoolean("has_accepted_terms", false),
-            upiNoteCaptureEnabled = prefs.getBoolean("upi_note_capture_enabled", false),
-            customUpiPackages = (prefs.getString("custom_upi_packages", "") ?: "")
-                .split(",")
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
-                .toSet()
+            hasAcceptedTerms = prefs.getBoolean("has_accepted_terms", false)
         )
     }
 
@@ -118,8 +110,6 @@ class SettingsManager(context: Context) {
             .putBoolean("auto_sms_alerts_enabled", next.autoSmsAlertsEnabled)
             .putBoolean("show_time_in_list", next.showTimeInList)
             .putBoolean("has_accepted_terms", next.hasAcceptedTerms)
-            .putBoolean("upi_note_capture_enabled", next.upiNoteCaptureEnabled)
-            .putString("custom_upi_packages", next.customUpiPackages.sorted().joinToString(","))
             .apply()
         _settings.value = next
         com.autoflow.moneymanager.ui.widget.MoneyWidgetUpdater.refreshAll(appContext)

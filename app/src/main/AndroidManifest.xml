@@ -12,13 +12,6 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
-    <queries>
-        <intent>
-            <action android:name="android.intent.action.MAIN" />
-            <category android:name="android.intent.category.LAUNCHER" />
-        </intent>
-    </queries>
-
     <application
         android:name=".MoneyManagerApp"
         android:allowBackup="true"
@@ -131,19 +124,6 @@
             android:exported="false"
             android:permission="android.permission.BIND_REMOTEVIEWS" />
 
-        <!-- Opt-in AccessibilityService for capturing typed payment notes in UPI/banking apps -->
-        <service
-            android:name=".engine.upi.UpiNoteAccessibilityService"
-            android:exported="true"
-            android:label="@string/upi_service_label"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-            <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService" />
-            </intent-filter>
-            <meta-data
-                android:name="android.accessibilityservice"
-                android:resource="@xml/upi_accessibility_config" />
-        </service>
 
         <!-- 1. Quick-Add Widget (1x1 to 4x1 resizable) -->
         <receiver
