@@ -112,10 +112,10 @@ data class WidgetNewEntryRequest(
 class MainActivity : ComponentActivity() {
 
     companion object {
-        const val ACTION_WIDGET_NEW_ENTRY = "com.autoflow.moneymanager.ACTION_WIDGET_NEW_ENTRY"
-        const val ACTION_WIDGET_OPEN_BOOKMARKS = "com.autoflow.moneymanager.ACTION_WIDGET_OPEN_BOOKMARKS"
-        const val ACTION_WIDGET_OPEN_ACCOUNT = "com.autoflow.moneymanager.ACTION_WIDGET_OPEN_ACCOUNT"
-        const val ACTION_WIDGET_OPEN_TX = "com.autoflow.moneymanager.ACTION_WIDGET_OPEN_TX"
+        const val ACTION_WIDGET_NEW_ENTRY = "com.naman.moneymanager.ACTION_WIDGET_NEW_ENTRY"
+        const val ACTION_WIDGET_OPEN_BOOKMARKS = "com.naman.moneymanager.ACTION_WIDGET_OPEN_BOOKMARKS"
+        const val ACTION_WIDGET_OPEN_ACCOUNT = "com.naman.moneymanager.ACTION_WIDGET_OPEN_ACCOUNT"
+        const val ACTION_WIDGET_OPEN_TX = "com.naman.moneymanager.ACTION_WIDGET_OPEN_TX"
         const val EXTRA_WIDGET_TX_TYPE = "extra_widget_tx_type"
         const val EXTRA_WIDGET_PREFER_CASH = "extra_widget_prefer_cash"
         const val EXTRA_WIDGET_ACCOUNT_ID = "extra_widget_account_id"

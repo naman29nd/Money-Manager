@@ -22,8 +22,8 @@ class DailyReminderReceiver : BroadcastReceiver() {
 
     companion object {
         const val REMINDER_CHANNEL_ID = "money_manager_daily_reminders"
-        const val ACTION_OPEN_PENDING_SMS = "com.autoflow.moneymanager.ACTION_OPEN_PENDING_SMS"
-        const val ACTION_NEW_CASH_ENTRY = "com.autoflow.moneymanager.ACTION_NEW_CASH_ENTRY"
+        const val ACTION_OPEN_PENDING_SMS = "com.naman.moneymanager.ACTION_OPEN_PENDING_SMS"
+        const val ACTION_NEW_CASH_ENTRY = "com.naman.moneymanager.ACTION_NEW_CASH_ENTRY"
     }
 
     override fun onReceive(context: Context, intent: Intent) {

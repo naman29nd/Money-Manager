@@ -42,7 +42,7 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
             <intent-filter>
-                <action android:name="com.autoflow.moneymanager.ACTION_EDIT_TRANSACTION" />
+                <action android:name="com.naman.moneymanager.ACTION_EDIT_TRANSACTION" />
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
@@ -86,8 +86,8 @@
             android:name=".engine.ConfirmTransactionReceiver"
             android:exported="false">
             <intent-filter>
-                <action android:name="com.autoflow.moneymanager.ACTION_CONFIRM_TRANSACTION" />
-                <action android:name="com.autoflow.moneymanager.ACTION_DISMISS_NOTIFICATION" />
+                <action android:name="com.naman.moneymanager.ACTION_CONFIRM_TRANSACTION" />
+                <action android:name="com.naman.moneymanager.ACTION_DISMISS_NOTIFICATION" />
             </intent-filter>
         </receiver>
 
@@ -95,8 +95,8 @@
             android:name=".receiver.TransactionActionReceiver"
             android:exported="false">
             <intent-filter>
-                <action android:name="com.autoflow.moneymanager.ACTION_CONFIRM_TRANSACTION" />
-                <action android:name="com.autoflow.moneymanager.ACTION_DISMISS_NOTIFICATION" />
+                <action android:name="com.naman.moneymanager.ACTION_CONFIRM_TRANSACTION" />
+                <action android:name="com.naman.moneymanager.ACTION_DISMISS_NOTIFICATION" />
             </intent-filter>
         </receiver>
 
@@ -104,7 +104,7 @@
             android:name=".receiver.TestSmsReceiver"
             android:exported="true">
             <intent-filter>
-                <action android:name="com.autoflow.moneymanager.SIMULATE_SMS" />
+                <action android:name="com.naman.moneymanager.SIMULATE_SMS" />
             </intent-filter>
         </receiver>
 

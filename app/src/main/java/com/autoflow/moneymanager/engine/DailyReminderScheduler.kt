@@ -15,8 +15,8 @@ import java.util.Calendar
  */
 object DailyReminderScheduler {
 
-    const val ACTION_PENDING_SMS_REMINDER = "com.autoflow.moneymanager.ACTION_PENDING_SMS_REMINDER"
-    const val ACTION_CASH_ENTRY_REMINDER = "com.autoflow.moneymanager.ACTION_CASH_ENTRY_REMINDER"
+    const val ACTION_PENDING_SMS_REMINDER = "com.naman.moneymanager.ACTION_PENDING_SMS_REMINDER"
+    const val ACTION_CASH_ENTRY_REMINDER = "com.naman.moneymanager.ACTION_CASH_ENTRY_REMINDER"
 
     private const val REQ_PENDING_SMS = 9001
     private const val REQ_CASH_CHECK = 9002

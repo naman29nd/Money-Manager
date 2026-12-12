@@ -11,7 +11,7 @@ import kotlinx.coroutines.launch
 class TestSmsReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != "com.autoflow.moneymanager.SIMULATE_SMS") return
+        if (intent.action != "com.naman.moneymanager.SIMULATE_SMS") return
 
         val smsText = intent.getStringExtra("sms")
             ?: "Rs. 450.00 debited from A/c XX1234 on 24-Oct-26 by UPI to Swiggy UPI Ref 123456. Avail Bal: Rs 15,200.00"

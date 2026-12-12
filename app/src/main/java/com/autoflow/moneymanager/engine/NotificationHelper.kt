@@ -26,10 +26,10 @@ object NotificationHelper {
     const val CHANNEL_NAME = "Transaction Alerts"
     const val CHANNEL_DESC = "Interactive notifications for detected bank SMS and UPI alerts"
 
-    const val ACTION_CONFIRM_TRANSACTION = "com.autoflow.moneymanager.ACTION_CONFIRM_TRANSACTION"
-    const val ACTION_DISMISS_NOTIFICATION = "com.autoflow.moneymanager.ACTION_DISMISS_NOTIFICATION"
-    const val ACTION_EDIT_TRANSACTION = "com.autoflow.moneymanager.ACTION_EDIT_TRANSACTION"
-    const val ACTION_CATEGORIZE_TRANSACTION = "com.autoflow.moneymanager.ACTION_CATEGORIZE_TRANSACTION"
+    const val ACTION_CONFIRM_TRANSACTION = "com.naman.moneymanager.ACTION_CONFIRM_TRANSACTION"
+    const val ACTION_DISMISS_NOTIFICATION = "com.naman.moneymanager.ACTION_DISMISS_NOTIFICATION"
+    const val ACTION_EDIT_TRANSACTION = "com.naman.moneymanager.ACTION_EDIT_TRANSACTION"
+    const val ACTION_CATEGORIZE_TRANSACTION = "com.naman.moneymanager.ACTION_CATEGORIZE_TRANSACTION"
 
     const val EXTRA_NOTIFICATION_ID = "extra_notification_id"
     const val EXTRA_AMOUNT = "extra_amount"

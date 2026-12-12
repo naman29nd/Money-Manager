@@ -22,9 +22,9 @@ object NotificationEngine {
     const val CHANNEL_NAME = "Transaction Alerts"
     const val CHANNEL_DESC = "Notifications for detected bank and card transactions"
 
-    const val ACTION_CONFIRM = "com.autoflow.moneymanager.ACTION_CONFIRM_TRANSACTION"
-    const val ACTION_DISMISS = "com.autoflow.moneymanager.ACTION_DISMISS_NOTIFICATION"
-    const val ACTION_EDIT = "com.autoflow.moneymanager.ACTION_EDIT_TRANSACTION"
+    const val ACTION_CONFIRM = "com.naman.moneymanager.ACTION_CONFIRM_TRANSACTION"
+    const val ACTION_DISMISS = "com.naman.moneymanager.ACTION_DISMISS_NOTIFICATION"
+    const val ACTION_EDIT = "com.naman.moneymanager.ACTION_EDIT_TRANSACTION"
 
     const val EXTRA_NOTIFICATION_ID = "extra_notification_id"
     const val EXTRA_AMOUNT = "extra_amount"

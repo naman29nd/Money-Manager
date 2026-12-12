@@ -10,21 +10,21 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.autoflow.moneymanager"
+        applicationId = "com.naman.moneymanager"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.0.3"
+        versionCode = 5
+        versionName = "1.0.4"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     signingConfigs {
         create("release") {
-            storeFile = file("moneymanager-release.jks")
-            storePassword = "moneymanager123"
-            keyAlias = "moneymanager"
-            keyPassword = "moneymanager123"
+            storeFile = file("naman-moneymanager.jks")
+            storePassword = "namanMoney2026!"
+            keyAlias = "naman_money"
+            keyPassword = "namanMoney2026!"
         }
     }
 
