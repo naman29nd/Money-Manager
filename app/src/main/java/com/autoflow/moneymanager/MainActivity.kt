@@ -371,6 +371,10 @@ fun MoneyManagerRoot(
         }
     }
 
+    BackHandler(enabled = multiSelectIds.isNotEmpty()) {
+        viewModel.clearMultiSelect()
+    }
+
     val transHeaderTitle = remember(selectedMonthCal, selectedTransTab) {
         if (selectedTransTab == TransSubTab.MONTHLY) {
             selectedMonthCal.get(Calendar.YEAR).toString()
@@ -502,16 +506,24 @@ fun MoneyManagerRoot(
                             sub = selectedTransTab.ordinal
                         )
                         Column(modifier = Modifier.fillMaxSize()) {
+                            val dailyTxIds = remember(dailyGroups) {
+                                dailyGroups.flatMap { group -> group.transactions.map { it.transaction.id } }
+                            }
+                            val isAllDailySelected = dailyTxIds.isNotEmpty() && dailyTxIds.all { it in multiSelectIds }
+
                             TransTopBar(
                                 periodTitle = transHeaderTitle,
                                 isFilterActive = filter.isActive,
                                 multiSelectCount = multiSelectIds.size,
+                                isAllSelected = isAllDailySelected,
+                                showSelectAllAction = selectedTransTab == TransSubTab.DAILY && dailyTxIds.isNotEmpty(),
                                 onPrevPeriod = viewModel::previousPeriod,
                                 onNextPeriod = viewModel::nextPeriod,
                                 onTitleClick = { showMonthPicker = true },
                                 onBookmarksClick = { showBookmarksDialog = true },
                                 onSearchClick = { showSearchScreen = true },
                                 onFilterClick = { showFilterDialog = true },
+                                onSelectAll = { viewModel.selectAllMulti(dailyTxIds) },
                                 onClearMultiSelect = viewModel::clearMultiSelect,
                                 onDeleteSelected = {
                                     if (multiSelectIds.isNotEmpty()) showMultiDeleteConfirm = true
@@ -553,6 +565,9 @@ fun MoneyManagerRoot(
                                         },
                                         onTransactionLongClick = { item ->
                                             viewModel.toggleMultiSelect(item.transaction.id)
+                                        },
+                                        onDateHeaderClick = { group ->
+                                            viewModel.toggleDateMultiSelect(group.transactions.map { it.transaction.id })
                                         },
                                         pendingSmsCount = pendingTransactions.size,
                                         onOpenPendingReviews = { showPendingSmsDialog = true }

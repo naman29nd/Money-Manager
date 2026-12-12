@@ -352,6 +352,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun previousPeriod() {
+        _multiSelectIds.value = emptySet()
         if (_selectedBottomTab.value == BottomNavTab.STATS && _statsPeriodMode.value == StatsPeriodMode.WEEKLY) {
             _statsWeekOffset.value -= 1
             return
@@ -366,6 +367,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun nextPeriod() {
+        _multiSelectIds.value = emptySet()
         if (_selectedBottomTab.value == BottomNavTab.STATS && _statsPeriodMode.value == StatsPeriodMode.WEEKLY) {
             _statsWeekOffset.value += 1
             return
@@ -380,6 +382,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun jumpToMonthYear(year: Int, monthZeroBased: Int) {
+        _multiSelectIds.value = emptySet()
         _selectedMonthCal.value = (_selectedMonthCal.value.clone() as Calendar).apply {
             set(Calendar.YEAR, year)
             set(Calendar.MONTH, monthZeroBased)
@@ -414,8 +417,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _multiSelectIds.value = if (id in current) current - id else current + id
     }
 
+    fun toggleDateMultiSelect(ids: List<Long>) {
+        _multiSelectIds.value = toggleDateSelection(_multiSelectIds.value, ids)
+    }
+
     fun selectAllMulti(ids: List<Long>) {
-        _multiSelectIds.value = if (_multiSelectIds.value.size == ids.size) emptySet() else ids.toSet()
+        _multiSelectIds.value = toggleAllSelection(_multiSelectIds.value, ids)
     }
 
     fun clearMultiSelect() {
@@ -1207,6 +1214,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return if (sym.isBlank()) "$sign$plain"
             else if (settings.currencyPositionLeft) "$sign$sym $plain"
             else "$sign$plain $sym"
+        }
+
+        /** Toggles all transaction IDs belonging to a single date header. */
+        fun toggleDateSelection(current: Set<Long>, dateIds: List<Long>): Set<Long> {
+            val target = dateIds.toSet()
+            if (target.isEmpty()) return current
+            return if (current.containsAll(target)) current - target else current + target
+        }
+
+        /** Selects all visible transaction IDs, or clears selection when all are already selected. */
+        fun toggleAllSelection(current: Set<Long>, allIds: List<Long>): Set<Long> {
+            val target = allIds.toSet()
+            if (target.isEmpty()) return emptySet()
+            return if (current.containsAll(target)) emptySet() else target
         }
     }
 }

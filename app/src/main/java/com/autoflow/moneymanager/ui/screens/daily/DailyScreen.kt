@@ -62,6 +62,7 @@ fun DailyScreen(
     multiSelectIds: Set<Long>,
     onTransactionClick: (TransactionWithDetails) -> Unit,
     onTransactionLongClick: (TransactionWithDetails) -> Unit,
+    onDateHeaderClick: (DayTransactionGroup) -> Unit = {},
     modifier: Modifier = Modifier,
     pendingSmsCount: Int = 0,
     onOpenPendingReviews: () -> Unit = {}
@@ -123,7 +124,8 @@ fun DailyScreen(
                             settings = settings,
                             multiSelectIds = multiSelectIds,
                             onTransactionClick = onTransactionClick,
-                            onTransactionLongClick = onTransactionLongClick
+                            onTransactionLongClick = onTransactionLongClick,
+                            onDateHeaderClick = onDateHeaderClick
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                     }
@@ -133,13 +135,15 @@ fun DailyScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun DayGroupSection(
     group: DayTransactionGroup,
     settings: AppSettings,
     multiSelectIds: Set<Long>,
     onTransactionClick: (TransactionWithDetails) -> Unit,
-    onTransactionLongClick: (TransactionWithDetails) -> Unit
+    onTransactionLongClick: (TransactionWithDetails) -> Unit,
+    onDateHeaderClick: ((DayTransactionGroup) -> Unit)? = null
 ) {
     val colors = LocalMoneyColors.current
     val badgeColor = when (group.dayOfWeekInt) {
@@ -147,6 +151,18 @@ fun DayGroupSection(
         Calendar.SATURDAY -> Color(0xFF4BA2E8)
         else -> Color(0xFF7B7B7B)
     }
+    val isDateAllSelected = onDateHeaderClick != null &&
+        group.transactions.isNotEmpty() &&
+        group.transactions.all { it.transaction.id in multiSelectIds }
+    val headerBg by animateColorAsState(
+        targetValue = if (isDateAllSelected) {
+            if (colors.isDark) Color(0xFF2B314E) else Color(0xFFEAEAF5)
+        } else {
+            colors.surfaceBg
+        },
+        animationSpec = MoneyMotion.TweenColor220,
+        label = "DayHeaderSelectBg"
+    )
 
     Column(
         modifier = Modifier
@@ -157,6 +173,15 @@ fun DayGroupSection(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .background(headerBg)
+                .then(
+                    if (onDateHeaderClick != null) {
+                        Modifier.combinedClickable(
+                            onClick = { onDateHeaderClick(group) },
+                            onLongClick = { onDateHeaderClick(group) }
+                        )
+                    } else Modifier
+                )
                 .height(31.dp)
                 .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically

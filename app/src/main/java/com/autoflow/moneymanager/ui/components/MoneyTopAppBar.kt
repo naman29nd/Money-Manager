@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -32,10 +33,12 @@ import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.Book
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.DoneAll
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.MoreHoriz
 import androidx.compose.material.icons.outlined.ReceiptLong
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.HorizontalDivider
@@ -141,12 +144,15 @@ fun TransTopBar(
     periodTitle: String,
     isFilterActive: Boolean,
     multiSelectCount: Int,
+    isAllSelected: Boolean = false,
+    showSelectAllAction: Boolean = false,
     onPrevPeriod: () -> Unit,
     onNextPeriod: () -> Unit,
     onTitleClick: () -> Unit,
     onBookmarksClick: () -> Unit,
     onSearchClick: () -> Unit,
     onFilterClick: () -> Unit,
+    onSelectAll: () -> Unit = {},
     onClearMultiSelect: () -> Unit,
     onDeleteSelected: () -> Unit
 ) {
@@ -177,8 +183,34 @@ fun TransTopBar(
                     color = Color.White,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Color.White.copy(alpha = 0.18f))
+                        .clickable(onClick = onSelectAll)
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.DoneAll,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = if (isAllSelected) "Deselect all" else "Select all",
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1
+                    )
+                }
+                Spacer(modifier = Modifier.width(4.dp))
                 IconButton(onClick = onDeleteSelected, modifier = Modifier.size(38.dp)) {
                     Icon(Icons.Outlined.Delete, contentDescription = "Delete", tint = Color.White, modifier = Modifier.size(20.dp))
                 }
@@ -229,7 +261,17 @@ fun TransTopBar(
 
                 Spacer(modifier = Modifier.weight(1f))
 
-                IconButton(onClick = onBookmarksClick, modifier = Modifier.size(40.dp)) {
+                if (showSelectAllAction) {
+                    IconButton(onClick = onSelectAll, modifier = Modifier.size(36.dp)) {
+                        Icon(
+                            imageVector = Icons.Outlined.SelectAll,
+                            contentDescription = "Select all",
+                            tint = colors.textPrimary,
+                            modifier = Modifier.size(21.dp)
+                        )
+                    }
+                }
+                IconButton(onClick = onBookmarksClick, modifier = Modifier.size(36.dp)) {
                     Icon(
                         imageVector = Icons.Outlined.StarBorder,
                         contentDescription = "Bookmarks",
@@ -237,7 +279,7 @@ fun TransTopBar(
                         modifier = Modifier.size(22.dp)
                     )
                 }
-                IconButton(onClick = onSearchClick, modifier = Modifier.size(40.dp)) {
+                IconButton(onClick = onSearchClick, modifier = Modifier.size(36.dp)) {
                     Icon(
                         imageVector = Icons.Outlined.Search,
                         contentDescription = "Search",
@@ -246,7 +288,7 @@ fun TransTopBar(
                     )
                 }
                 Box {
-                    IconButton(onClick = onFilterClick, modifier = Modifier.size(40.dp)) {
+                    IconButton(onClick = onFilterClick, modifier = Modifier.size(36.dp)) {
                         Icon(
                             imageVector = Icons.Outlined.Tune,
                             contentDescription = "Filter",
