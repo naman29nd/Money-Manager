@@ -54,7 +54,9 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Calculate
+import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.HelpOutline
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Layers
@@ -1467,6 +1469,7 @@ private fun AppUpdateSubPage(onBack: () -> Unit) {
     var totalBytes by remember { mutableStateOf(0L) }
     var downloadedFile by remember { mutableStateOf<File?>(null) }
     var statusError by remember { mutableStateOf<String?>(null) }
+    var completeLogRelease by remember { mutableStateOf<GitHubReleaseInfo?>(null) }
 
     Column(modifier = Modifier.fillMaxSize().background(colors.canvasBg)) {
         SubPageTopBar(title = "App Update", onBack = onBack)
@@ -1480,14 +1483,31 @@ private fun AppUpdateSubPage(onBack: () -> Unit) {
         ) {
             Surface(
                 color = colors.surfaceBg,
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.fillMaxWidth()
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(0.8.dp, colors.borderSub, RoundedCornerShape(12.dp))
             ) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Installed Version", fontSize = 12.sp, color = colors.textLight)
-                    Text("v$currentVersion", fontSize = 20.sp, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "Installed Version",
+                            fontSize = 12.sp,
+                            color = colors.textLight,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(colors.canvasBg)
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) {
+                            Text("Offline-first", fontSize = 11.sp, color = colors.textMedium, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                    Text("v$currentVersion", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
                     Text(
-                        "100% offline — connects to GitHub (${AppUpdater.GITHUB_OWNER}/${AppUpdater.GITHUB_REPO}) only when you tap Check for Updates.",
+                        "Connects to GitHub (${AppUpdater.GITHUB_OWNER}/${AppUpdater.GITHUB_REPO}) only when you tap Check for Updates.",
                         fontSize = 12.sp,
                         color = colors.textMedium,
                         lineHeight = 17.sp
@@ -1508,7 +1528,7 @@ private fun AppUpdateSubPage(onBack: () -> Unit) {
                 },
                 enabled = !isChecking && !isDownloading,
                 colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = Color.White),
-                shape = RoundedCornerShape(8.dp),
+                shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.fillMaxWidth().height(46.dp)
             ) {
                 if (isChecking) {
@@ -1520,7 +1540,7 @@ private fun AppUpdateSubPage(onBack: () -> Unit) {
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Checking GitHub...", fontSize = 14.sp, fontWeight = FontWeight.Medium)
                 } else {
-                    Text("Check for Updates", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                    Text("Check for Updates", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
 
@@ -1528,19 +1548,37 @@ private fun AppUpdateSubPage(onBack: () -> Unit) {
                 is UpdateCheckResult.UpToDate -> {
                     Surface(
                         color = colors.surfaceBg,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(0.8.dp, colors.incomeColor.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
                     ) {
-                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Text(
-                                "You are up to date (v${res.currentVersion})",
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colors.incomeColor
-                            )
-                            val notes = res.release?.releaseNotes.orEmpty()
-                            if (notes.isNotBlank()) {
-                                Text(notes, fontSize = 12.5.sp, color = colors.textMedium, lineHeight = 18.sp)
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Outlined.CheckCircle,
+                                    contentDescription = null,
+                                    tint = colors.incomeColor,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "You are up to date",
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = colors.incomeColor,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text("v${res.currentVersion}", fontSize = 12.sp, color = colors.textLight)
+                            }
+                            res.release?.let { latest ->
+                                if (latest.releaseNotes.isNotBlank()) {
+                                    HorizontalDivider(thickness = 0.6.dp, color = colors.borderSub)
+                                    ReleaseHighlightsSection(
+                                        rawNotes = latest.releaseNotes,
+                                        onSeeCompleteLog = { completeLogRelease = latest }
+                                    )
+                                }
                             }
                         }
                     }
@@ -1549,8 +1587,10 @@ private fun AppUpdateSubPage(onBack: () -> Unit) {
                 is UpdateCheckResult.Error -> {
                     Surface(
                         color = colors.surfaceBg,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(0.8.dp, colors.expenseColor.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
                     ) {
                         Text(
                             text = "Check failed: ${res.message}",
@@ -1566,28 +1606,42 @@ private fun AppUpdateSubPage(onBack: () -> Unit) {
                     val sizeLabel = AppUpdater.formatBytes(release.apkSizeBytes)
                     Surface(
                         color = colors.surfaceBg,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, colors.accent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
                     ) {
-                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .background(colors.accent.copy(alpha = 0.14f))
+                                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                                ) {
+                                    Text("NEW", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = colors.accent)
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "Update Available: ${release.tagName}",
+                                    text = "Update Available",
                                     fontSize = 16.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = colors.accent,
+                                    color = colors.textPrimary,
                                     modifier = Modifier.weight(1f)
                                 )
-                                if (sizeLabel.isNotBlank()) {
-                                    Text(sizeLabel, fontSize = 12.sp, color = colors.textLight)
-                                }
-                            }
-                            if (release.releaseNotes.isNotBlank()) {
                                 Text(
-                                    text = release.releaseNotes,
-                                    fontSize = 13.sp,
-                                    color = colors.textPrimary,
-                                    lineHeight = 19.sp
+                                    text = listOfNotNull(release.tagName, sizeLabel.takeIf { it.isNotBlank() }).joinToString(" • "),
+                                    fontSize = 12.sp,
+                                    color = colors.textMedium,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            }
+
+                            if (release.releaseNotes.isNotBlank()) {
+                                HorizontalDivider(thickness = 0.6.dp, color = colors.borderSub)
+                                ReleaseHighlightsSection(
+                                    rawNotes = release.releaseNotes,
+                                    onSeeCompleteLog = { completeLogRelease = release }
                                 )
                             }
 
@@ -1694,6 +1748,133 @@ private fun AppUpdateSubPage(onBack: () -> Unit) {
 
                 null -> Unit
             }
+        }
+    }
+
+    completeLogRelease?.let { release ->
+        val parsed = remember(release.releaseNotes) {
+            AppUpdater.parseReleaseNotesDisplay(release.releaseNotes)
+        }
+        AlertDialog(
+            onDismissRequest = { completeLogRelease = null },
+            containerColor = colors.surfaceBg,
+            titleContentColor = colors.textPrimary,
+            textContentColor = colors.textMedium,
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "Complete Update Log",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = release.tagName,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.accent
+                    )
+                }
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 380.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (parsed.completeLogLines.isEmpty()) {
+                        Text(release.releaseNotes, fontSize = 12.5.sp, color = colors.textMedium)
+                    } else {
+                        parsed.completeLogLines.forEach { (line, isHeading) ->
+                            Text(
+                                text = line,
+                                fontSize = if (isHeading) 13.sp else 12.5.sp,
+                                fontWeight = if (isHeading) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (isHeading) colors.textPrimary else colors.textMedium,
+                                lineHeight = 18.sp
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { completeLogRelease = null }) {
+                    Text("Close", color = colors.accent, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun ReleaseHighlightsSection(
+    rawNotes: String,
+    onSeeCompleteLog: () -> Unit
+) {
+    val colors = LocalMoneyColors.current
+    val parsed = remember(rawNotes) { AppUpdater.parseReleaseNotesDisplay(rawNotes) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = "What's New",
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = colors.textLight
+        )
+        parsed.highlights.forEach { point ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top
+            ) {
+                Box(
+                    modifier = Modifier
+                        .padding(top = 7.dp)
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(colors.accent)
+                )
+                Spacer(modifier = Modifier.width(10.dp))
+                Text(
+                    text = point,
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.textPrimary,
+                    lineHeight = 19.sp,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .background(colors.canvasBg)
+                .clickable(onClick = onSeeCompleteLog)
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.Description,
+                contentDescription = null,
+                tint = colors.accent,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = "See complete update log",
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = colors.accent,
+                modifier = Modifier.weight(1f)
+            )
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = colors.accent,
+                modifier = Modifier.size(18.dp)
+            )
         }
     }
 }

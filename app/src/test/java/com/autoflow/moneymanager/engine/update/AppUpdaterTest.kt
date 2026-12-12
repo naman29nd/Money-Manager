@@ -47,4 +47,27 @@ class AppUpdaterTest {
         assertEquals(11534336L, info.apkSizeBytes)
         assertTrue(info.apkUrl!!.endsWith("MoneyManager.apk"))
     }
+
+    @Test
+    fun testParseReleaseNotesExtractsCleanHighlightsAndCompleteLog() {
+        val raw = """
+            ### Changes in v1.0.5
+            - **Ignore SMS alerts once or forever:** Tap `Ignore` for `Ignore once` vs always.
+            - **Hide work bank accounts & cards:** Filter by last 4-5 digits in `AccountsScreen`.
+            ### Technical Details
+            - Added `AccountEntity.ignoreAutoSms` with Room `MIGRATION_4_5`.
+        """.trimIndent()
+
+        val parsed = AppUpdater.parseReleaseNotesDisplay(raw)
+        assertEquals(
+            listOf(
+                "Ignore SMS alerts once or forever",
+                "Hide work bank accounts & cards"
+            ),
+            parsed.highlights
+        )
+        assertTrue(parsed.completeLogLines.any { it.second && it.first == "Technical Details" })
+        assertTrue(parsed.completeLogLines.any { !it.second && it.first.contains("MIGRATION_4_5") })
+        assertFalse(parsed.highlights.any { it.contains("**") || it.contains("`") || it.contains("###") })
+    }
 }

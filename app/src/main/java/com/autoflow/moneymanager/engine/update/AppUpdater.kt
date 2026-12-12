@@ -25,6 +25,11 @@ data class GitHubReleaseInfo(
     val apkSizeBytes: Long
 )
 
+data class ParsedReleaseNotes(
+    val highlights: List<String>,
+    val completeLogLines: List<Pair<String, Boolean>> // text to isHeading
+)
+
 sealed class UpdateCheckResult {
     data class UpdateAvailable(val release: GitHubReleaseInfo) : UpdateCheckResult()
     data class UpToDate(val currentVersion: String, val release: GitHubReleaseInfo?) : UpdateCheckResult()
@@ -344,5 +349,80 @@ object AppUpdater {
         if (bytes <= 0L) return ""
         val mb = bytes / (1024.0 * 1024.0)
         return String.format(java.util.Locale.ENGLISH, "%.1f MB", mb)
+    }
+
+    /**
+     * Parses raw GitHub Markdown release notes into:
+     * 1) Short, plain-English bold bullet highlights for easy scanning.
+     * 2) A cleaned complete update log preserving headings and technical details.
+     */
+    fun parseReleaseNotesDisplay(rawNotes: String): ParsedReleaseNotes {
+        val normalized = rawNotes.replace("\r\n", "\n").trim()
+        if (normalized.isBlank()) {
+            return ParsedReleaseNotes(emptyList(), emptyList())
+        }
+
+        val techHeaderRegex = Regex("^(?:#{1,4}\\s*)?(?:technical\\s*(?:details|notes|log|changes)?|complete\\s*update\\s*log)\\s*:?\\s*$", RegexOption.IGNORE_CASE)
+        val lines = normalized.lines()
+        val techStartIdx = lines.indexOfFirst { techHeaderRegex.matches(it.trim()) }
+        val summarySourceLines = if (techStartIdx > 0) lines.take(techStartIdx) else lines
+
+        val boldPrefixRegex = Regex("^\\s*(?:[-*•]|\\d+\\.)\\s*\\*\\*(.+?)\\*\\*(?::\\s*|\\s+|$)")
+        val bulletPrefixRegex = Regex("^\\s*(?:[-*•]|\\d+\\.)\\s+")
+
+        fun stripMarkdown(text: String): String {
+            return text
+                .replace(Regex("^#{1,6}\\s*"), "")
+                .replace("**", "")
+                .replace("`", "")
+                .trim()
+        }
+
+        val highlights = buildList {
+            for (rawLine in summarySourceLines) {
+                val trimmed = rawLine.trim()
+                if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
+                if (!bulletPrefixRegex.containsMatchIn(trimmed)) continue
+
+                val boldMatch = boldPrefixRegex.find(trimmed)
+                val point = if (boldMatch != null) {
+                    stripMarkdown(boldMatch.groupValues[1]).trimEnd(':')
+                } else {
+                    val plain = stripMarkdown(trimmed.replaceFirst(bulletPrefixRegex, ""))
+                    val beforeColon = plain.substringBefore(": ").takeIf { it.length in 6..72 && plain.contains(": ") }
+                    beforeColon ?: plain.substringBefore(". ").trimEnd('.')
+                }
+                if (point.isNotBlank() && point !in this) {
+                    add(point)
+                }
+            }
+            if (isEmpty()) {
+                summarySourceLines
+                    .map { stripMarkdown(it) }
+                    .filter { it.isNotBlank() }
+                    .take(5)
+                    .forEach { add(it) }
+            }
+        }
+
+        val completeLogLines = buildList {
+            for (rawLine in lines) {
+                val trimmed = rawLine.trim()
+                if (trimmed.isEmpty()) continue
+                val isHeading = trimmed.startsWith("#")
+                val cleaned = if (isHeading) {
+                    stripMarkdown(trimmed)
+                } else if (bulletPrefixRegex.containsMatchIn(trimmed)) {
+                    "• " + stripMarkdown(trimmed.replaceFirst(bulletPrefixRegex, ""))
+                } else {
+                    stripMarkdown(trimmed)
+                }
+                if (cleaned.isNotBlank()) {
+                    add(cleaned to isHeading)
+                }
+            }
+        }
+
+        return ParsedReleaseNotes(highlights = highlights, completeLogLines = completeLogLines)
     }
 }
