@@ -43,7 +43,9 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Star
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -485,10 +487,12 @@ fun PendingSmsReviewsDialog(
     settings: AppSettings,
     onDismiss: () -> Unit,
     onReview: (TransactionWithDetails) -> Unit,
-    onIgnore: (TransactionWithDetails) -> Unit
+    onIgnore: (TransactionWithDetails) -> Unit,
+    onIgnoreOnce: (TransactionWithDetails) -> Unit = onIgnore
 ) {
     val colors = LocalMoneyColors.current
     val dateFmt = remember { SimpleDateFormat("EEE, dd/MM/yy  h:mm a", Locale.ENGLISH) }
+    var ignoreTarget by remember { mutableStateOf<TransactionWithDetails?>(null) }
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -567,7 +571,7 @@ fun PendingSmsReviewsDialog(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.End
                                 ) {
-                                    TextButton(onClick = { onIgnore(item) }) {
+                                    TextButton(onClick = { ignoreTarget = item }) {
                                         Text("Ignore", color = colors.expenseColor, fontSize = 12.sp)
                                     }
                                     Spacer(modifier = Modifier.width(6.dp))
@@ -585,6 +589,24 @@ fun PendingSmsReviewsDialog(
                 }
             }
         }
+    }
+
+    ignoreTarget?.let { targetItem ->
+        val label = targetItem.transaction.payee.ifBlank { targetItem.transaction.note }
+        SmsIgnoreOptionsDialog(
+            merchantLabel = label.ifBlank { "this merchant" },
+            accountSuffix = null,
+            isCard = false,
+            onDismiss = { ignoreTarget = null },
+            onIgnoreOnce = {
+                ignoreTarget = null
+                onIgnoreOnce(targetItem)
+            },
+            onIgnoreMerchantAlways = {
+                ignoreTarget = null
+                onIgnore(targetItem)
+            }
+        )
     }
 }
 
@@ -802,5 +824,81 @@ private fun OnboardingPermissionRow(
             Text(title, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, color = colors.textPrimary)
             Text(subtitle, fontSize = 11.5.sp, color = colors.textMedium)
         }
+    }
+}
+
+@Composable
+fun SmsIgnoreOptionsDialog(
+    merchantLabel: String,
+    accountSuffix: String?,
+    isCard: Boolean,
+    onDismiss: () -> Unit,
+    onIgnoreOnce: () -> Unit,
+    onIgnoreMerchantAlways: () -> Unit,
+    onIgnoreAccountAlways: ((String) -> Unit)? = null
+) {
+    val colors = LocalMoneyColors.current
+    val displayMerchant = merchantLabel.ifBlank { "this merchant" }
+    val cleanSuffix = accountSuffix?.filter { it.isDigit() }?.takeIf { it.length >= 3 }
+    val kindLabel = if (isCard) "Card" else "A/c"
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = colors.surfaceBg,
+        titleContentColor = colors.textPrimary,
+        textContentColor = colors.textMedium,
+        title = { Text("Ignore SMS Entry", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                IgnoreChoiceCard(
+                    title = "Ignore once",
+                    subtitle = "Delete just this entry. Future SMS from $displayMerchant will still alert.",
+                    titleColor = colors.textPrimary,
+                    onClick = onIgnoreOnce
+                )
+                IgnoreChoiceCard(
+                    title = "Ignore merchant always",
+                    subtitle = "Delete this entry and mute future SMS from $displayMerchant.",
+                    titleColor = colors.expenseColor,
+                    onClick = onIgnoreMerchantAlways
+                )
+                if (cleanSuffix != null && onIgnoreAccountAlways != null) {
+                    IgnoreChoiceCard(
+                        title = "Ignore $kindLabel XX$cleanSuffix always",
+                        subtitle = "Mute all future SMS alerts for ${kindLabel.lowercase()} ending $cleanSuffix.",
+                        titleColor = colors.expenseColor,
+                        onClick = { onIgnoreAccountAlways(cleanSuffix) }
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = colors.textStrong)
+            }
+        }
+    )
+}
+
+@Composable
+private fun IgnoreChoiceCard(
+    title: String,
+    subtitle: String,
+    titleColor: Color,
+    onClick: () -> Unit
+) {
+    val colors = LocalMoneyColors.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(colors.canvasBg)
+            .border(0.6.dp, colors.borderMain, RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp)
+    ) {
+        Text(title, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = titleColor)
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(subtitle, fontSize = 11.5.sp, color = colors.textMedium, lineHeight = 16.sp)
     }
 }

@@ -50,21 +50,21 @@ object SmsParser {
         Pattern.CASE_INSENSITIVE
     )
 
-    // Account / Card Suffix pattern: XX1234, **5678, ending 9876, a/c 4321, A/C 9876
+    // Account / Card Suffix pattern: XX1234, XXXXX12345, **5678, ending 9876, a/c 43210
     private val ACCOUNT_SUFFIX_PATTERNS = listOf(
         Pattern.compile(
-            "(?:a\\/c|acct|account|card)\\s*(?:no\\.?)?\\s*(?:ending\\s*(?:in|with)?)?\\s*(?:[xX*]*\\s*)+([0-9]{3,4})\\b",
+            "(?:a\\/c|acct|account|card)\\s*(?:no\\.?)?\\s*(?:ending\\s*(?:in|with)?)?\\s*(?:[xX*]*\\s*)+([0-9]{3,5})\\b",
             Pattern.CASE_INSENSITIVE
         ),
         Pattern.compile(
-            "\\b(?:ending|ending\\s*in|ending\\s*with)\\s*([0-9]{3,4})\\b",
+            "\\b(?:ending|ending\\s*in|ending\\s*with)\\s*([0-9]{3,5})\\b",
             Pattern.CASE_INSENSITIVE
         ),
         Pattern.compile(
-            "[xX*]{2,}([0-9]{3,4})\\b"
+            "[xX*]{2,}([0-9]{3,5})\\b"
         ),
         Pattern.compile(
-            "\\b(?:card|a\\/c|acct|account)\\s+([0-9]{3,4})\\b",
+            "\\b(?:card|a\\/c|acct|account)\\s+([0-9]{3,5})\\b",
             Pattern.CASE_INSENSITIVE
         )
     )

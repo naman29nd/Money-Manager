@@ -656,6 +656,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun ignorePendingSmsOnce(item: TransactionWithDetails) {
+        viewModelScope.launch {
+            repository.deleteTransaction(item.transaction)
+        }
+    }
+
+    fun setAccountIgnoreAutoSms(account: AccountEntity, ignore: Boolean) {
+        viewModelScope.launch {
+            repository.updateAccount(account.copy(ignoreAutoSms = ignore))
+        }
+    }
+
+    fun ignoreAccountSuffixFromPending(item: TransactionWithDetails, suffix: String) {
+        viewModelScope.launch {
+            repository.deleteTransaction(item.transaction)
+            val acc = item.account
+            val cleanSuffix = suffix.filter { it.isDigit() }
+            if (acc != null && acc.accountNumberSuffix?.filter { it.isDigit() } == cleanSuffix) {
+                repository.updateAccount(acc.copy(ignoreAutoSms = true))
+            } else {
+                val isCard = acc?.type == AccountType.CARD
+                val label = if (isCard) "Card XX$cleanSuffix" else "Bank A/c XX$cleanSuffix"
+                settingsManager.addIgnoredSmsSource(cleanSuffix, label = label, isCard = isCard)
+            }
+        }
+    }
+
     fun linkAccountSuffix(accountId: Long, suffix: String) {
         viewModelScope.launch {
             val acc = repository.getAccountById(accountId) ?: return@launch
@@ -748,6 +775,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     put("isDefault", a.isDefault)
                     put("includeInTotals", a.includeInTotals)
                     put("isHidden", a.isHidden)
+                    put("accountNumberSuffix", a.accountNumberSuffix ?: "")
+                    put("ignoreAutoSms", a.ignoreAutoSms)
                     put("orderSeq", a.orderSeq)
                 })
             }
@@ -828,7 +857,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 groupName = obj.optString("groupName", type.defaultGroupName),
                                 balance = obj.optDouble("initialAmount", 0.0),
                                 initialAmount = obj.optDouble("initialAmount", 0.0),
-                                currency = obj.optString("currency", settings.value.currencySymbol)
+                                currency = obj.optString("currency", settings.value.currencySymbol),
+                                accountNumberSuffix = obj.optString("accountNumberSuffix", "").takeIf { it.isNotBlank() },
+                                ignoreAutoSms = obj.optBoolean("ignoreAutoSms", false)
                             )
                         )
                     }

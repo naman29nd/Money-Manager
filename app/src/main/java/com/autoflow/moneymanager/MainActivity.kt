@@ -64,6 +64,7 @@ import com.autoflow.moneymanager.data.local.entity.TransactionEntity
 import com.autoflow.moneymanager.data.local.entity.TransactionType
 import com.autoflow.moneymanager.data.local.entity.TransactionWithDetails
 import com.autoflow.moneymanager.engine.notification.NotificationEngine
+import com.autoflow.moneymanager.engine.sms.SmsParser
 import com.autoflow.moneymanager.receiver.DailyReminderReceiver
 import com.autoflow.moneymanager.ui.components.BookmarksDialog
 import com.autoflow.moneymanager.ui.components.FilterDialog
@@ -654,9 +655,11 @@ fun MoneyManagerRoot(
                     BottomNavTab.MORE -> MoreScreen(
                         settings = settings,
                         settingsManager = viewModel.settingsManager,
+                        accounts = accounts,
                         categories = categories,
                         budgets = allBudgets,
                         merchantRules = merchantRules,
+                        onToggleAccountIgnoreSms = viewModel::setAccountIgnoreAutoSms,
                         onGoToAccounts = { viewModel.selectBottomTab(BottomNavTab.ACCOUNTS) },
                         onAddCategory = { n, icon, t, parent -> viewModel.addCategory(n, icon, t, parent) },
                         onDeleteCategory = viewModel::deleteCategory,
@@ -732,7 +735,8 @@ fun MoneyManagerRoot(
             settings = settings,
             onDismiss = { showPendingSmsDialog = false },
             onReview = { item -> viewModel.openEditTransaction(item) },
-            onIgnore = { item -> viewModel.ignorePendingSms(item) }
+            onIgnore = { item -> viewModel.ignorePendingSms(item) },
+            onIgnoreOnce = { item -> viewModel.ignorePendingSmsOnce(item) }
         )
     }
 
@@ -826,6 +830,10 @@ fun MoneyManagerRoot(
         }
         key(snapEditingTx?.transaction?.id, snapInitType, snapInitTs) {
             val isPendingSms = snapEditingTx?.transaction?.let { !it.isConfirmed && it.isAutoDetected } == true
+            val pendingParsed = remember(snapEditingTx?.transaction?.id, isPendingSms) {
+                val raw = snapEditingTx?.transaction?.smsRaw?.takeIf { isPendingSms && it.isNotBlank() }
+                if (raw != null) SmsParser.parse(raw, snapEditingTx?.transaction?.smsSender ?: "") else null
+            }
             TransactionEntryScreen(
                 existing = snapEditingTx,
                 initialType = snapInitType,
@@ -849,10 +857,24 @@ fun MoneyManagerRoot(
                 isSmsReview = isPendingSms,
                 smsMerchant = snapEditingTx?.transaction?.payee?.takeIf { isPendingSms },
                 smsCategoryPreselected = !isPendingSms,
+                smsSuffixToLink = pendingParsed?.accountSuffix,
+                smsIsCard = pendingParsed?.isCard ?: false,
                 onLinkSuffixToAccount = viewModel::linkAccountSuffix,
                 onIgnore = if (isPendingSms && snapEditingTx != null) {
                     {
                         viewModel.ignorePendingSms(snapEditingTx)
+                        viewModel.closeEntryScreen()
+                    }
+                } else null,
+                onIgnoreOnce = if (isPendingSms && snapEditingTx != null) {
+                    {
+                        viewModel.ignorePendingSmsOnce(snapEditingTx)
+                        viewModel.closeEntryScreen()
+                    }
+                } else null,
+                onIgnoreAccountSuffix = if (isPendingSms && snapEditingTx != null) {
+                    { suffix ->
+                        viewModel.ignoreAccountSuffixFromPending(snapEditingTx, suffix)
                         viewModel.closeEntryScreen()
                     }
                 } else null

@@ -36,7 +36,7 @@ import kotlinx.coroutines.launch
         NoteEntity::class,
         TagEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class MoneyManagerDatabase : RoomDatabase() {
@@ -61,6 +61,12 @@ abstract class MoneyManagerDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE accounts ADD COLUMN ignoreAutoSms INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         fun getDatabase(context: Context): MoneyManagerDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -68,7 +74,7 @@ abstract class MoneyManagerDatabase : RoomDatabase() {
                     MoneyManagerDatabase::class.java,
                     "money_manager_db"
                 )
-                    .addMigrations(MIGRATION_3_4)
+                    .addMigrations(MIGRATION_3_4, MIGRATION_4_5)
                     .fallbackToDestructiveMigration()
                     .addCallback(DatabaseCallback())
                     .build()
@@ -108,7 +114,7 @@ abstract class MoneyManagerDatabase : RoomDatabase() {
                         groupName = "Cash",
                         balance = 0.0,
                         initialAmount = 0.0,
-                        currency = "$",
+                        currency = "₹",
                         isDefault = true,
                         orderSeq = 1
                     ),
@@ -118,7 +124,7 @@ abstract class MoneyManagerDatabase : RoomDatabase() {
                         groupName = "Accounts",
                         balance = 0.0,
                         initialAmount = 0.0,
-                        currency = "$",
+                        currency = "₹",
                         isDefault = false,
                         orderSeq = 2
                     ),
@@ -128,7 +134,7 @@ abstract class MoneyManagerDatabase : RoomDatabase() {
                         groupName = "Card",
                         balance = 0.0,
                         initialAmount = 0.0,
-                        currency = "$",
+                        currency = "₹",
                         isDefault = false,
                         settlementDay = 1,
                         paymentDay = 10,

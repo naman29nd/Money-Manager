@@ -10,6 +10,7 @@ import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.autoflow.moneymanager.MoneyManagerApp
+import com.autoflow.moneymanager.data.local.IgnoredSmsSource
 import com.autoflow.moneymanager.data.local.MoneyManagerDatabase
 import com.autoflow.moneymanager.data.local.SettingsManager
 import com.autoflow.moneymanager.data.local.entity.AccountEntity
@@ -65,6 +66,10 @@ object SmsPipelineProcessor {
         }
 
         val resolution = resolveAccount(repo, parsed)
+        if (shouldIgnoreSmsSource(parsed, settings.ignoredSmsSources, resolution)) {
+            return@withContext
+        }
+
         val matchedRule = learningEngine.findMatchingRule(parsed.merchant)
 
         if (matchedRule?.isIgnored == true) {
@@ -156,7 +161,30 @@ object SmsPipelineProcessor {
     }
 
     suspend fun resolveAccount(repo: MoneyRepository, parsed: ParsedSms): AccountResolution {
-        val allAccounts = repo.getAllAccountsList()
+        return resolveAccountFromList(repo.getAllAccountsList(), parsed)
+    }
+
+    /** Matches two account/card digit strings (supporting 3–5 digit bank/card masks). */
+    fun suffixesMatch(a: String?, b: String?): Boolean {
+        val da = a?.filter { it.isDigit() }.orEmpty()
+        val db = b?.filter { it.isDigit() }.orEmpty()
+        if (da.length < 3 || db.length < 3) return false
+        return da == db || da.endsWith(db) || db.endsWith(da)
+    }
+
+    fun shouldIgnoreSmsSource(
+        parsed: ParsedSms,
+        ignoredSources: List<IgnoredSmsSource>,
+        resolution: AccountResolution
+    ): Boolean {
+        val smsSuffix = parsed.accountSuffix
+        if (!smsSuffix.isNullOrBlank() && ignoredSources.any { suffixesMatch(it.suffix, smsSuffix) }) {
+            return true
+        }
+        return resolution.matchedExplicitly && resolution.account.ignoreAutoSms
+    }
+
+    fun resolveAccountFromList(allAccounts: List<AccountEntity>, parsed: ParsedSms): AccountResolution {
         if (allAccounts.isEmpty()) {
             return AccountResolution(
                 account = AccountEntity(name = parsed.accountName ?: "Bank", type = if (parsed.isCard) AccountType.CARD else AccountType.BANK),
@@ -164,45 +192,60 @@ object SmsPipelineProcessor {
             )
         }
 
-        // 1. Exact suffix match (e.g. XX1234)
-        val suffixDigits = parsed.accountSuffix?.replace(Regex("[^0-9]"), "")
+        // 1. Exact/tail suffix match (e.g. XX1234, XXXXX12345) — checks all accounts incl. ignored/hidden
+        val suffixDigits = parsed.accountSuffix?.filter { it.isDigit() }
         if (!suffixDigits.isNullOrBlank()) {
             val bySuffix = allAccounts.firstOrNull { acc ->
-                val accDigits = acc.accountNumberSuffix?.replace(Regex("[^0-9]"), "")
-                !accDigits.isNullOrBlank() && accDigits == suffixDigits
+                suffixesMatch(acc.accountNumberSuffix, suffixDigits)
             }
             if (bySuffix != null) {
                 return AccountResolution(bySuffix, matchedExplicitly = true)
             }
         }
 
-        // 2. Card vs Bank keyword + bank name match
+        fun matchesWithoutConflictingSuffix(acc: AccountEntity): Boolean {
+            val accDigits = acc.accountNumberSuffix?.filter { it.isDigit() }.orEmpty()
+            return accDigits.isBlank() || suffixDigits.isNullOrBlank() || suffixesMatch(accDigits, suffixDigits)
+        }
+
+        // 2. Card vs Bank keyword + bank name match (skip accounts linked to a different suffix)
         val bankWord = parsed.accountName?.trim().orEmpty()
         if (parsed.isCard) {
             val cardMatch = if (bankWord.isNotBlank()) {
-                allAccounts.firstOrNull {
-                    it.type == AccountType.CARD && it.name.contains(bankWord, ignoreCase = true)
-                }
+                allAccounts
+                    .sortedBy { it.ignoreAutoSms }
+                    .firstOrNull {
+                        it.type == AccountType.CARD &&
+                            it.name.contains(bankWord, ignoreCase = true) &&
+                            matchesWithoutConflictingSuffix(it)
+                    }
             } else null
-            val anyCard = cardMatch ?: allAccounts.firstOrNull { !it.isHidden && it.type == AccountType.CARD }
-                ?: allAccounts.firstOrNull { it.type == AccountType.CARD }
+            val anyCard = cardMatch
+                ?: allAccounts.firstOrNull { !it.isHidden && !it.ignoreAutoSms && it.type == AccountType.CARD && matchesWithoutConflictingSuffix(it) }
+                ?: allAccounts.firstOrNull { it.type == AccountType.CARD && matchesWithoutConflictingSuffix(it) }
             if (anyCard != null) {
                 return AccountResolution(anyCard, matchedExplicitly = true)
             }
         }
 
         if (bankWord.isNotBlank()) {
-            val bankByName = allAccounts.firstOrNull {
-                !it.isHidden && it.type != AccountType.CASH && it.name.contains(bankWord, ignoreCase = true)
-            }
+            val bankByName = allAccounts
+                .sortedBy { it.ignoreAutoSms }
+                .firstOrNull {
+                    !it.isHidden &&
+                        it.type != AccountType.CASH &&
+                        it.name.contains(bankWord, ignoreCase = true) &&
+                        matchesWithoutConflictingSuffix(it)
+                }
             if (bankByName != null) {
                 return AccountResolution(bankByName, matchedExplicitly = true)
             }
         }
 
-        // 3. Always default SMS bank transactions to a Bank account (never Cash unless no Bank/Card exists!)
-        val bankDefault = allAccounts.firstOrNull { !it.isHidden && it.type == AccountType.BANK }
-            ?: allAccounts.firstOrNull { !it.isHidden && it.type != AccountType.CASH }
+        // 3. Always default SMS bank transactions to an active Bank account (never Cash unless no Bank/Card exists)
+        val bankDefault = allAccounts.firstOrNull { !it.isHidden && !it.ignoreAutoSms && it.type == AccountType.BANK }
+            ?: allAccounts.firstOrNull { !it.isHidden && !it.ignoreAutoSms && it.type != AccountType.CASH }
+            ?: allAccounts.firstOrNull { !it.isHidden && it.type == AccountType.BANK }
             ?: allAccounts.first()
         return AccountResolution(bankDefault, matchedExplicitly = false)
     }
@@ -236,6 +279,7 @@ object SmsPipelineProcessor {
             categoryId = category.id,
             defaultNote = defaultNote,
             accountSuffix = parsed.accountSuffix,
+            isCard = parsed.isCard,
             timestamp = parsed.timestamp
         )
 

@@ -5,11 +5,19 @@ import android.content.SharedPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
 import java.util.Calendar
 
+data class IgnoredSmsSource(
+    val suffix: String,
+    val label: String = "",
+    val isCard: Boolean = false
+)
+
 data class AppSettings(
-    val currencySymbol: String = "$",
-    val currencyIso: String = "USD",
+    val currencySymbol: String = "₹",
+    val currencyIso: String = "INR",
     val currencyPositionLeft: Boolean = true,
     val decimalPlaces: Int = 2,
     val monthStartDay: Int = 1,
@@ -24,7 +32,8 @@ data class AppSettings(
     val transferAsExpense: Boolean = false,
     val autoSmsAlertsEnabled: Boolean = true,
     val showTimeInList: Boolean = true,
-    val hasAcceptedTerms: Boolean = false
+    val hasAcceptedTerms: Boolean = false,
+    val ignoredSmsSources: List<IgnoredSmsSource> = emptyList()
 )
 
 data class CurrencyOption(
@@ -67,8 +76,8 @@ class SettingsManager(context: Context) {
 
     private fun loadSettings(): AppSettings {
         return AppSettings(
-            currencySymbol = prefs.getString("currency_symbol", "$") ?: "$",
-            currencyIso = prefs.getString("currency_iso", "USD") ?: "USD",
+            currencySymbol = prefs.getString("currency_symbol", "₹") ?: "₹",
+            currencyIso = prefs.getString("currency_iso", "INR") ?: "INR",
             currencyPositionLeft = prefs.getBoolean("currency_left", true),
             decimalPlaces = prefs.getInt("decimal_places", 2),
             monthStartDay = prefs.getInt("month_start_day", 1).coerceIn(1, 28),
@@ -83,7 +92,8 @@ class SettingsManager(context: Context) {
             transferAsExpense = prefs.getBoolean("transfer_as_expense", false),
             autoSmsAlertsEnabled = prefs.getBoolean("auto_sms_alerts_enabled", true),
             showTimeInList = prefs.getBoolean("show_time_in_list", true),
-            hasAcceptedTerms = prefs.getBoolean("has_accepted_terms", false)
+            hasAcceptedTerms = prefs.getBoolean("has_accepted_terms", false),
+            ignoredSmsSources = decodeIgnoredSources(prefs.getString("ignored_sms_sources", null))
         )
     }
 
@@ -110,9 +120,67 @@ class SettingsManager(context: Context) {
             .putBoolean("auto_sms_alerts_enabled", next.autoSmsAlertsEnabled)
             .putBoolean("show_time_in_list", next.showTimeInList)
             .putBoolean("has_accepted_terms", next.hasAcceptedTerms)
+            .putString("ignored_sms_sources", encodeIgnoredSources(next.ignoredSmsSources))
             .apply()
         _settings.value = next
         com.autoflow.moneymanager.ui.widget.MoneyWidgetUpdater.refreshAll(appContext)
+    }
+
+    fun addIgnoredSmsSource(suffix: String, label: String = "", isCard: Boolean = false) {
+        val cleanDigits = suffix.filter { it.isDigit() }
+        if (cleanDigits.length < 3) return
+        val limited = cleanDigits.takeLast(5)
+        update { cur ->
+            val filtered = cur.ignoredSmsSources.filterNot { it.suffix == limited }
+            cur.copy(
+                ignoredSmsSources = filtered + IgnoredSmsSource(
+                    suffix = limited,
+                    label = label.trim(),
+                    isCard = isCard
+                )
+            )
+        }
+    }
+
+    fun removeIgnoredSmsSource(suffix: String) {
+        val cleanDigits = suffix.filter { it.isDigit() }
+        update { cur ->
+            cur.copy(ignoredSmsSources = cur.ignoredSmsSources.filterNot { it.suffix == cleanDigits })
+        }
+    }
+
+    private fun decodeIgnoredSources(raw: String?): List<IgnoredSmsSource> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val digits = obj.optString("suffix", "").filter { it.isDigit() }
+                    if (digits.length >= 3) {
+                        add(
+                            IgnoredSmsSource(
+                                suffix = digits,
+                                label = obj.optString("label", ""),
+                                isCard = obj.optBoolean("isCard", false)
+                            )
+                        )
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun encodeIgnoredSources(list: List<IgnoredSmsSource>): String {
+        val arr = JSONArray()
+        list.forEach { item ->
+            arr.put(JSONObject().apply {
+                put("suffix", item.suffix)
+                put("label", item.label)
+                put("isCard", item.isCard)
+            })
+        }
+        return arr.toString()
     }
 
     fun setCurrency(option: CurrencyOption) {

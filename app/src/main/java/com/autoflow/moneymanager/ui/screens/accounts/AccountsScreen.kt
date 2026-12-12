@@ -694,6 +694,7 @@ fun AccountEditorDialog(
     var description by remember { mutableStateOf(account.description) }
     var includeInTotals by remember { mutableStateOf(account.includeInTotals) }
     var isHidden by remember { mutableStateOf(account.isHidden) }
+    var ignoreAutoSms by remember { mutableStateOf(account.ignoreAutoSms) }
     var settlementDay by remember { mutableStateOf((account.settlementDay ?: 1).toString()) }
     var paymentDay by remember { mutableStateOf((account.paymentDay ?: 10).toString()) }
     var showGroupMenu by remember { mutableStateOf(false) }
@@ -780,8 +781,11 @@ fun AccountEditorDialog(
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedTextField(
                     value = suffix,
-                    onValueChange = { if (it.length <= 4) suffix = it },
-                    label = { Text("Last 4 Digits for SMS Match (Optional)") },
+                    onValueChange = { nextVal ->
+                        val digitsOnly = nextVal.filter { it.isDigit() }
+                        if (digitsOnly.length <= 5) suffix = digitsOnly
+                    },
+                    label = { Text("Last 4–5 Digits for SMS Match (Optional)") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -833,6 +837,22 @@ fun AccountEditorDialog(
                     Checkbox(checked = isHidden, onCheckedChange = { isHidden = it })
                     Text("Hide account", fontSize = 13.sp, color = colors.textPrimary)
                 }
+                Row(
+                    modifier = Modifier.fillMaxWidth().clickable { ignoreAutoSms = !ignoreAutoSms },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Checkbox(checked = ignoreAutoSms, onCheckedChange = { ignoreAutoSms = it })
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Ignore SMS alerts for this account/card", fontSize = 13.sp, color = colors.textPrimary)
+                        if (ignoreAutoSms && suffix.length < 3) {
+                            Text(
+                                "Tip: Enter last 4–5 digits above so SMS matching stays exact",
+                                fontSize = 11.sp,
+                                color = colors.expenseColor
+                            )
+                        }
+                    }
+                }
 
                 Spacer(modifier = Modifier.height(10.dp))
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
@@ -850,6 +870,7 @@ fun AccountEditorDialog(
                             description = description.trim(),
                             includeInTotals = includeInTotals,
                             isHidden = isHidden,
+                            ignoreAutoSms = ignoreAutoSms,
                             settlementDay = settlementDay.toIntOrNull()?.coerceIn(1, 31),
                             paymentDay = paymentDay.toIntOrNull()?.coerceIn(1, 31)
                         )

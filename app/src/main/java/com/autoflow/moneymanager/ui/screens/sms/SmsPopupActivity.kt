@@ -71,6 +71,7 @@ import com.autoflow.moneymanager.data.local.entity.CategoryEntity
 import com.autoflow.moneymanager.data.local.entity.TransactionEntity
 import com.autoflow.moneymanager.data.local.entity.TransactionType
 import com.autoflow.moneymanager.data.local.entity.TransactionWithDetails
+import com.autoflow.moneymanager.ui.components.SmsIgnoreOptionsDialog
 import com.autoflow.moneymanager.ui.screens.entry.TransactionEntryScreen
 import com.autoflow.moneymanager.ui.theme.LocalMoneyColors
 import com.autoflow.moneymanager.ui.theme.MoneyManagerTheme
@@ -98,7 +99,8 @@ class SmsPopupActivity : ComponentActivity() {
         private const val EXTRA_ACCOUNT_ID = "extra_account_id"
         private const val EXTRA_CATEGORY_ID = "extra_category_id"
         private const val EXTRA_DEFAULT_NOTE = "extra_default_note"
-        private const val EXTRA_ACCOUNT_SUFFIX = "extra_account_suffix"
+        private const val EXTRA_ACCOUNT_SUFFIX = "extra_default_suffix"
+        private const val EXTRA_IS_CARD = "extra_is_card"
         private const val EXTRA_TIMESTAMP = "extra_timestamp"
 
         fun buildIntent(
@@ -112,6 +114,7 @@ class SmsPopupActivity : ComponentActivity() {
             categoryId: Long,
             defaultNote: String,
             accountSuffix: String?,
+            isCard: Boolean = false,
             timestamp: Long
         ): Intent {
             return Intent(context, SmsPopupActivity::class.java).apply {
@@ -127,6 +130,7 @@ class SmsPopupActivity : ComponentActivity() {
                 putExtra(EXTRA_CATEGORY_ID, categoryId)
                 putExtra(EXTRA_DEFAULT_NOTE, defaultNote)
                 putExtra(EXTRA_ACCOUNT_SUFFIX, accountSuffix)
+                putExtra(EXTRA_IS_CARD, isCard)
                 putExtra(EXTRA_TIMESTAMP, timestamp)
             }
         }
@@ -162,6 +166,7 @@ class SmsPopupActivity : ComponentActivity() {
             val categoryId = curIntent.getLongExtra(EXTRA_CATEGORY_ID, 1L)
             val defaultNote = curIntent.getStringExtra(EXTRA_DEFAULT_NOTE) ?: ""
             val accountSuffix = curIntent.getStringExtra(EXTRA_ACCOUNT_SUFFIX)
+            val isCardSms = curIntent.getBooleanExtra(EXTRA_IS_CARD, false)
             val timestamp = curIntent.getLongExtra(EXTRA_TIMESTAMP, System.currentTimeMillis())
 
             val recentNotes = remember(allTransactions) {
@@ -302,12 +307,40 @@ class SmsPopupActivity : ComponentActivity() {
                             smsMerchant = merchant,
                             smsCategoryPreselected = isKnownRepeat,
                             smsSuffixToLink = accountSuffix,
+                            smsIsCard = isCardSms,
                             onLinkSuffixToAccount = { targetAccId, suffix ->
                                 scope.launch {
                                     val acc = repository.getAccountById(targetAccId)
                                     if (acc != null && acc.accountNumberSuffix.isNullOrBlank()) {
                                         repository.updateAccount(acc.copy(accountNumberSuffix = suffix))
                                     }
+                                }
+                            },
+                            onIgnoreOnce = {
+                                savingInProgress = true
+                                scope.launch {
+                                    if (effectiveDetails.transaction.id != 0L) {
+                                        repository.deleteTransaction(effectiveDetails.transaction)
+                                    }
+                                    closePopupAndReturn()
+                                }
+                            },
+                            onIgnoreAccountSuffix = { suffix ->
+                                savingInProgress = true
+                                scope.launch {
+                                    if (effectiveDetails.transaction.id != 0L) {
+                                        repository.deleteTransaction(effectiveDetails.transaction)
+                                    }
+                                    val acc = effectiveDetails.account
+                                    val accMatches = acc != null &&
+                                        acc.accountNumberSuffix?.filter { it.isDigit() } == suffix.filter { it.isDigit() }
+                                    if (accMatches && acc != null) {
+                                        repository.updateAccount(acc.copy(ignoreAutoSms = true))
+                                    } else {
+                                        val label = if (isCardSms) "Card XX$suffix" else "Bank A/c XX$suffix"
+                                        settingsManager.addIgnoredSmsSource(suffix, label = label, isCard = isCardSms)
+                                    }
+                                    closePopupAndReturn()
                                 }
                             },
                             onIgnore = {
@@ -326,6 +359,7 @@ class SmsPopupActivity : ComponentActivity() {
                             txDetails = effectiveDetails,
                             merchant = merchant,
                             accountSuffix = accountSuffix,
+                            isCard = isCardSms,
                             settings = settings,
                             onSave = { updatedNote, updatedDesc, linkSuffix ->
                                 savingInProgress = true
@@ -359,6 +393,15 @@ class SmsPopupActivity : ComponentActivity() {
                                 }
                             },
                             onFullEdit = { showFullEditor = true },
+                            onIgnoreOnce = {
+                                savingInProgress = true
+                                scope.launch {
+                                    if (effectiveDetails.transaction.id != 0L) {
+                                        repository.deleteTransaction(effectiveDetails.transaction)
+                                    }
+                                    closePopupAndReturn()
+                                }
+                            },
                             onIgnoreFuture = {
                                 savingInProgress = true
                                 scope.launch {
@@ -366,6 +409,24 @@ class SmsPopupActivity : ComponentActivity() {
                                         repository.deleteTransaction(effectiveDetails.transaction)
                                     }
                                     learningEngine.markIgnored(merchant)
+                                    closePopupAndReturn()
+                                }
+                            },
+                            onIgnoreAccountSuffix = { suffix ->
+                                savingInProgress = true
+                                scope.launch {
+                                    if (effectiveDetails.transaction.id != 0L) {
+                                        repository.deleteTransaction(effectiveDetails.transaction)
+                                    }
+                                    val acc = effectiveDetails.account
+                                    val accMatches = acc != null &&
+                                        acc.accountNumberSuffix?.filter { it.isDigit() } == suffix.filter { it.isDigit() }
+                                    if (accMatches && acc != null) {
+                                        repository.updateAccount(acc.copy(ignoreAutoSms = true))
+                                    } else {
+                                        val label = if (isCardSms) "Card XX$suffix" else "Bank A/c XX$suffix"
+                                        settingsManager.addIgnoredSmsSource(suffix, label = label, isCard = isCardSms)
+                                    }
                                     closePopupAndReturn()
                                 }
                             },
@@ -396,10 +457,13 @@ private fun MinimalRepeatSmsPopup(
     txDetails: TransactionWithDetails,
     merchant: String,
     accountSuffix: String?,
+    isCard: Boolean,
     settings: AppSettings,
     onSave: (note: String, description: String, linkSuffix: Boolean) -> Unit,
     onFullEdit: () -> Unit,
+    onIgnoreOnce: () -> Unit,
     onIgnoreFuture: () -> Unit,
+    onIgnoreAccountSuffix: (String) -> Unit,
     onCloseKeepSaved: () -> Unit
 ) {
     val colors = LocalMoneyColors.current
@@ -408,6 +472,7 @@ private fun MinimalRepeatSmsPopup(
     var editingNote by remember(tx.id) { mutableStateOf(false) }
     var descriptionText by remember(tx.id) { mutableStateOf(tx.description) }
     var linkSuffix by remember { mutableStateOf(true) }
+    var showIgnoreDialog by remember { mutableStateOf(false) }
     val descFocus = remember { FocusRequester() }
 
     LaunchedEffect(tx.id) {
@@ -619,14 +684,14 @@ private fun MinimalRepeatSmsPopup(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     OutlinedButton(
-                        onClick = onIgnoreFuture,
+                        onClick = { showIgnoreDialog = true },
                         border = BorderStroke(0.8.dp, colors.borderMain),
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier
                             .weight(1f)
                             .height(42.dp)
                     ) {
-                        Text("Ignore Future", fontSize = 13.sp, color = colors.expenseColor)
+                        Text("Ignore...", fontSize = 13.sp, color = colors.expenseColor)
                     }
                     OutlinedButton(
                         onClick = onCloseKeepSaved,
@@ -641,5 +706,26 @@ private fun MinimalRepeatSmsPopup(
                 }
             }
         }
+    }
+
+    if (showIgnoreDialog) {
+        SmsIgnoreOptionsDialog(
+            merchantLabel = merchant,
+            accountSuffix = accountSuffix,
+            isCard = isCard,
+            onDismiss = { showIgnoreDialog = false },
+            onIgnoreOnce = {
+                showIgnoreDialog = false
+                onIgnoreOnce()
+            },
+            onIgnoreMerchantAlways = {
+                showIgnoreDialog = false
+                onIgnoreFuture()
+            },
+            onIgnoreAccountAlways = { suffix ->
+                showIgnoreDialog = false
+                onIgnoreAccountSuffix(suffix)
+            }
+        )
     }
 }

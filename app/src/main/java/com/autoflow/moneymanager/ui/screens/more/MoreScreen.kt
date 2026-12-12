@@ -46,6 +46,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -90,6 +91,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -101,6 +103,8 @@ import com.autoflow.moneymanager.data.local.AppSettings
 import com.autoflow.moneymanager.data.local.CurrencyOption
 import com.autoflow.moneymanager.data.local.SUPPORTED_CURRENCIES
 import com.autoflow.moneymanager.data.local.SettingsManager
+import com.autoflow.moneymanager.data.local.entity.AccountEntity
+import com.autoflow.moneymanager.data.local.entity.AccountType
 import com.autoflow.moneymanager.data.local.entity.BudgetEntity
 import com.autoflow.moneymanager.data.local.entity.CategoryEntity
 import com.autoflow.moneymanager.data.local.entity.MerchantRuleEntity
@@ -125,9 +129,11 @@ private enum class MoreSubPage {
 fun MoreScreen(
     settings: AppSettings,
     settingsManager: SettingsManager,
+    accounts: List<AccountEntity>,
     categories: List<CategoryEntity>,
     budgets: List<BudgetEntity>,
     merchantRules: List<MerchantRuleEntity>,
+    onToggleAccountIgnoreSms: (AccountEntity, Boolean) -> Unit,
     onGoToAccounts: () -> Unit,
     onAddCategory: (name: String, icon: String, type: TransactionType, parentId: Long?) -> Unit,
     onDeleteCategory: (CategoryEntity) -> Unit,
@@ -208,10 +214,14 @@ fun MoreScreen(
             MoreSubPage.SMS_RULES -> {
                 SmsRulesSubPage(
                     rules = merchantRules,
+                    accounts = accounts,
                     categories = categories,
                     settings = settings,
                     pendingSmsCount = pendingSmsCount,
                     onToggleAutoSms = { enabled -> settingsManager.update { it.copy(autoSmsAlertsEnabled = enabled) } },
+                    onToggleAccountIgnoreSms = onToggleAccountIgnoreSms,
+                    onAddIgnoredSmsSource = settingsManager::addIgnoredSmsSource,
+                    onRemoveIgnoredSmsSource = settingsManager::removeIgnoredSmsSource,
                     onOpenPendingReviews = onOpenPendingReviews,
                     onDeleteRule = onDeleteRule,
                     onBack = { activeSubPage = MoreSubPage.NONE }
@@ -880,10 +890,14 @@ private fun CalcBoxSubPage(onBack: () -> Unit) {
 @Composable
 private fun SmsRulesSubPage(
     rules: List<MerchantRuleEntity>,
+    accounts: List<AccountEntity>,
     categories: List<CategoryEntity>,
     settings: AppSettings,
     pendingSmsCount: Int,
     onToggleAutoSms: (Boolean) -> Unit,
+    onToggleAccountIgnoreSms: (AccountEntity, Boolean) -> Unit,
+    onAddIgnoredSmsSource: (suffix: String, label: String, isCard: Boolean) -> Unit,
+    onRemoveIgnoredSmsSource: (suffix: String) -> Unit,
     onOpenPendingReviews: () -> Unit,
     onDeleteRule: (Long) -> Unit,
     onBack: () -> Unit
@@ -918,9 +932,12 @@ private fun SmsRulesSubPage(
     }
 
     var showTestDialog by remember { mutableStateOf(false) }
+    var showAddIgnoredSourceDialog by remember { mutableStateOf(false) }
 
     val learnedRules = remember(rules) { rules.filter { !it.isIgnored } }
     val ignoredRules = remember(rules) { rules.filter { it.isIgnored } }
+    val ignoredAccounts = remember(accounts) { accounts.filter { it.ignoreAutoSms } }
+    val totalIgnoredSources = ignoredAccounts.size + settings.ignoredSmsSources.size
 
     Column(modifier = Modifier.fillMaxSize().background(colors.canvasBg)) {
         SubPageTopBar(title = "SMS Auto & Merchant Rules", onBack = onBack)
@@ -977,6 +994,67 @@ private fun SmsRulesSubPage(
                     titleColor = colors.accent,
                     onClick = { showTestDialog = true }
                 )
+            }
+
+            item {
+                SectionTitle("Ignored Accounts & Cards ($totalIgnoredSources)")
+                SettingRow(
+                    title = "+ Ignore Bank Account or Card",
+                    value = "Add",
+                    titleColor = colors.accent,
+                    onClick = { showAddIgnoredSourceDialog = true }
+                )
+            }
+            if (totalIgnoredSources == 0) {
+                item {
+                    Text(
+                        "No ignored accounts or cards yet. Mute work bank accounts or cards by selecting an account or entering its last 4–5 digits.",
+                        fontSize = 12.5.sp,
+                        color = colors.textLight,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                    )
+                }
+            } else {
+                items(ignoredAccounts, key = { "ign_acc_${it.id}" }) { acc ->
+                    val kind = if (acc.type == AccountType.CARD) "Card" else "Account"
+                    val digitsTag = acc.accountNumberSuffix?.takeIf { it.isNotBlank() }?.let { " • XX$it" } ?: ""
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(colors.surfaceBg)
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(acc.name, fontSize = 14.sp, color = colors.textPrimary, fontWeight = FontWeight.Medium)
+                            Text("In-app $kind$digitsTag", fontSize = 11.5.sp, color = colors.textMedium)
+                        }
+                        TextButton(onClick = { onToggleAccountIgnoreSms(acc, false) }) {
+                            Text("Unblock", color = colors.accent, fontSize = 12.sp)
+                        }
+                    }
+                    HorizontalDivider(thickness = 0.5.dp, color = colors.borderSub)
+                }
+                items(settings.ignoredSmsSources, key = { "ign_src_${it.suffix}" }) { src ->
+                    val kind = if (src.isCard) "Card" else "Bank Account"
+                    val title = src.label.ifBlank { "$kind XX${src.suffix}" }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(colors.surfaceBg)
+                            .padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(title, fontSize = 14.sp, color = colors.textPrimary, fontWeight = FontWeight.Medium)
+                            Text("Standalone $kind • Ending ${src.suffix}", fontSize = 11.5.sp, color = colors.textMedium)
+                        }
+                        TextButton(onClick = { onRemoveIgnoredSmsSource(src.suffix) }) {
+                            Text("Unblock", color = colors.accent, fontSize = 12.sp)
+                        }
+                    }
+                    HorizontalDivider(thickness = 0.5.dp, color = colors.borderSub)
+                }
             }
 
             item {
@@ -1098,6 +1176,142 @@ private fun SmsRulesSubPage(
             }
         )
     }
+
+    if (showAddIgnoredSourceDialog) {
+        AddIgnoredAccountOrCardDialog(
+            accounts = accounts.filter { it.type != AccountType.CASH && !it.ignoreAutoSms },
+            onDismiss = { showAddIgnoredSourceDialog = false },
+            onIgnoreExistingAccount = { acc ->
+                onToggleAccountIgnoreSms(acc, true)
+                showAddIgnoredSourceDialog = false
+            },
+            onAddDigitsRule = { suffix, label, isCard ->
+                onAddIgnoredSmsSource(suffix, label, isCard)
+                showAddIgnoredSourceDialog = false
+            }
+        )
+    }
+}
+
+@Composable
+private fun AddIgnoredAccountOrCardDialog(
+    accounts: List<AccountEntity>,
+    onDismiss: () -> Unit,
+    onIgnoreExistingAccount: (AccountEntity) -> Unit,
+    onAddDigitsRule: (suffix: String, label: String, isCard: Boolean) -> Unit
+) {
+    val colors = LocalMoneyColors.current
+    var suffixDigits by remember { mutableStateOf("") }
+    var customLabel by remember { mutableStateOf("") }
+    var isCard by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = colors.surfaceBg,
+        titleContentColor = colors.textPrimary,
+        textContentColor = colors.textMedium,
+        title = { Text("Ignore Bank Account or Card", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    "Enter last 4–5 digits (e.g. from a work bank account or corporate card) to silence all its SMS pop-ups without adding it to Accounts:",
+                    fontSize = 12.sp,
+                    color = colors.textMedium
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { isCard = false },
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            "Bank Account",
+                            fontSize = 12.sp,
+                            color = if (!isCard) colors.accent else colors.textMedium,
+                            fontWeight = if (!isCard) FontWeight.SemiBold else FontWeight.Normal
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = { isCard = true },
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            "Card",
+                            fontSize = 12.sp,
+                            color = if (isCard) colors.accent else colors.textMedium,
+                            fontWeight = if (isCard) FontWeight.SemiBold else FontWeight.Normal
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = suffixDigits,
+                    onValueChange = { v ->
+                        val digits = v.filter { it.isDigit() }
+                        if (digits.length <= 5) suffixDigits = digits
+                    },
+                    label = { Text("Last 4–5 digits *") },
+                    placeholder = { Text("e.g. 4589 or 12345") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = customLabel,
+                    onValueChange = { customLabel = it },
+                    label = { Text("Label (Optional)") },
+                    placeholder = { Text(if (isCard) "e.g. Corporate Card" else "e.g. Work HDFC") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (accounts.isNotEmpty()) {
+                    HorizontalDivider(thickness = 0.5.dp, color = colors.borderMain)
+                    Text(
+                        "Or mute an existing account:",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.textPrimary
+                    )
+                    accounts.forEach { acc ->
+                        val sfx = acc.accountNumberSuffix?.takeIf { it.isNotBlank() }?.let { " (XX$it)" } ?: ""
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable { onIgnoreExistingAccount(acc) }
+                                .padding(horizontal = 8.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("${acc.name}$sfx", fontSize = 13.sp, color = colors.textPrimary, modifier = Modifier.weight(1f))
+                            Text("Ignore", fontSize = 12.sp, color = colors.expenseColor, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    if (suffixDigits.length >= 3) {
+                        onAddDigitsRule(suffixDigits, customLabel.trim(), isCard)
+                    }
+                },
+                enabled = suffixDigits.length >= 3
+            ) {
+                Text("Ignore Always", color = colors.accent, fontWeight = FontWeight.SemiBold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = colors.textStrong)
+            }
+        }
+    )
 }
 
 @Composable

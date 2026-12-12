@@ -108,6 +108,7 @@ import com.autoflow.moneymanager.data.local.entity.TagEntity
 import com.autoflow.moneymanager.data.local.entity.TransactionEntity
 import com.autoflow.moneymanager.data.local.entity.TransactionType
 import com.autoflow.moneymanager.data.local.entity.TransactionWithDetails
+import com.autoflow.moneymanager.ui.components.SmsIgnoreOptionsDialog
 import com.autoflow.moneymanager.ui.theme.KeypadHeaderBlack
 import com.autoflow.moneymanager.ui.theme.LocalMoneyColors
 import com.autoflow.moneymanager.ui.theme.MoneyMotion
@@ -165,8 +166,11 @@ fun TransactionEntryScreen(
     smsMerchant: String? = null,
     smsCategoryPreselected: Boolean = true,
     smsSuffixToLink: String? = null,
+    smsIsCard: Boolean = false,
     onLinkSuffixToAccount: ((accountId: Long, suffix: String) -> Unit)? = null,
-    onIgnore: (() -> Unit)? = null
+    onIgnore: (() -> Unit)? = null,
+    onIgnoreOnce: (() -> Unit)? = null,
+    onIgnoreAccountSuffix: ((String) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
@@ -252,6 +256,7 @@ fun TransactionEntryScreen(
     var showTagDialog by remember { mutableStateOf(false) }
     var showCurrencyDialog by remember { mutableStateOf(false) }
     var showQuickAddCatDialog by remember { mutableStateOf(false) }
+    var showSmsIgnoreDialog by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     val imagePickerLauncher = rememberLauncherForActivityResult(
@@ -388,8 +393,8 @@ fun TransactionEntryScreen(
                     fontWeight = FontWeight.Normal,
                     modifier = Modifier.weight(1f)
                 )
-                if (onIgnore != null) {
-                    TextButton(onClick = onIgnore) {
+                if (onIgnore != null || onIgnoreOnce != null) {
+                    TextButton(onClick = { showSmsIgnoreDialog = true }) {
                         Text("Ignore", color = colors.expenseColor, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     }
                 }
@@ -1145,6 +1150,29 @@ fun TransactionEntryScreen(
             onAdd = { name, icon ->
                 onAddCategory(name, icon, if (txType == TransactionType.INCOME) TransactionType.INCOME else TransactionType.EXPENSE, null)
                 showQuickAddCatDialog = false
+            }
+        )
+    }
+
+    if (showSmsIgnoreDialog) {
+        SmsIgnoreOptionsDialog(
+            merchantLabel = smsMerchant.orEmpty(),
+            accountSuffix = smsSuffixToLink,
+            isCard = smsIsCard,
+            onDismiss = { showSmsIgnoreDialog = false },
+            onIgnoreOnce = {
+                showSmsIgnoreDialog = false
+                (onIgnoreOnce ?: onIgnore)?.invoke()
+            },
+            onIgnoreMerchantAlways = {
+                showSmsIgnoreDialog = false
+                onIgnore?.invoke()
+            },
+            onIgnoreAccountAlways = onIgnoreAccountSuffix?.let { cb ->
+                { suffix ->
+                    showSmsIgnoreDialog = false
+                    cb(suffix)
+                }
             }
         )
     }
