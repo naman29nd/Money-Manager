@@ -91,15 +91,40 @@ class MoneyRepository(
         amount: Double,
         type: TransactionType,
         timestamp: Long,
+        merchant: String = "",
+        rawSms: String? = null,
         windowMs: Long = 120_000L
     ): Boolean {
-        return transactionDao.countRecentAutoTransactions(
+        val recent = transactionDao.findRecentAutoTransactions(
             type = type,
             minAmt = amount - 0.01,
             maxAmt = amount + 0.01,
             sinceMs = timestamp - windowMs,
             untilMs = timestamp + windowMs
-        ) > 0
+        )
+        if (recent.isEmpty()) return false
+        val normMerchant = merchant.trim().lowercase()
+        val normRaw = rawSms?.trim()
+        return recent.any { tx ->
+            val sameRaw = !normRaw.isNullOrBlank() && tx.smsRaw?.trim() == normRaw
+            val txPayee = tx.payee.trim().lowercase()
+            val sameMerchant = normMerchant.isNotBlank() && txPayee.isNotBlank() && txPayee == normMerchant
+            val unknownBoth = normMerchant.isBlank() && txPayee.isBlank()
+            sameRaw || sameMerchant || unknownBoth
+        }
+    }
+
+    suspend fun getRepeatingTransactions(): List<TransactionEntity> = transactionDao.getRepeatingTransactions()
+
+    suspend fun ensureSeededData() {
+        MoneyManagerDatabase.populateInitialData(db)
+    }
+
+    suspend fun linkAccountSuffixIfEmpty(accountId: Long, suffix: String) {
+        val clean = suffix.filter { it.isDigit() }
+        if (clean.length < 3) return
+        accountDao.linkSuffixIfEmpty(accountId, clean)
+        onDataChanged()
     }
 
     suspend fun learnOrUpdateMerchantRule(
@@ -186,40 +211,45 @@ class MoneyRepository(
         }
     }
 
+    private suspend fun insertInstallments(transaction: TransactionEntity, installments: Int): Long {
+        var firstId = 0L
+        val perMonthAmount = Math.round((transaction.amount / installments) * 100.0) / 100.0
+        val cal = Calendar.getInstance().apply { timeInMillis = transaction.timestamp }
+        for (i in 0 until installments) {
+            val itemAmount = if (i == installments - 1) {
+                transaction.amount - perMonthAmount * (installments - 1)
+            } else perMonthAmount
+            val itemTs = (cal.clone() as Calendar).apply { add(Calendar.MONTH, i) }.timeInMillis
+            val baseNote = if (transaction.note.isNotBlank()) transaction.note else "Installment"
+            val entry = transaction.copy(
+                id = 0,
+                amount = itemAmount,
+                timestamp = itemTs,
+                note = "$baseNote (${i + 1}/$installments)"
+            )
+            val insertedId = transactionDao.insert(entry)
+            if (i == 0) firstId = insertedId
+            if (entry.isConfirmed) {
+                applyBalanceImpact(entry, multiplier = 1.0)
+            }
+        }
+        return firstId
+    }
+
     suspend fun saveTransaction(transaction: TransactionEntity): Long {
         return db.withTransaction {
             val installments = if (transaction.type == TransactionType.EXPENSE && transaction.installmentMonths > 1) {
                 transaction.installmentMonths
             } else 1
 
-            var firstId = 0L
-            if (installments > 1 && transaction.id == 0L) {
-                val perMonthAmount = Math.round((transaction.amount / installments) * 100.0) / 100.0
-                val cal = Calendar.getInstance().apply { timeInMillis = transaction.timestamp }
-                for (i in 0 until installments) {
-                    val itemAmount = if (i == installments - 1) {
-                        transaction.amount - perMonthAmount * (installments - 1)
-                    } else perMonthAmount
-                    val itemTs = (cal.clone() as Calendar).apply { add(Calendar.MONTH, i) }.timeInMillis
-                    val baseNote = if (transaction.note.isNotBlank()) transaction.note else "Installment"
-                    val entry = transaction.copy(
-                        id = 0,
-                        amount = itemAmount,
-                        timestamp = itemTs,
-                        note = "$baseNote (${i + 1}/$installments)"
-                    )
-                    val insertedId = transactionDao.insert(entry)
-                    if (i == 0) firstId = insertedId
-                    if (entry.isConfirmed) {
-                        applyBalanceImpact(entry, multiplier = 1.0)
-                    }
-                }
+            val firstId = if (installments > 1 && transaction.id == 0L) {
+                insertInstallments(transaction, installments)
             } else {
                 val id = transactionDao.insert(transaction)
-                firstId = id
                 if (transaction.isConfirmed) {
                     applyBalanceImpact(transaction, multiplier = 1.0)
                 }
+                id
             }
 
             if (transaction.tags.isNotBlank()) {
@@ -275,9 +305,17 @@ class MoneyRepository(
             if (oldTx.isConfirmed) {
                 applyBalanceImpact(oldTx, multiplier = -1.0)
             }
-            transactionDao.update(newTx)
-            if (newTx.isConfirmed) {
-                applyBalanceImpact(newTx, multiplier = 1.0)
+            val shouldSplitInstallments = oldTx.installmentMonths <= 1 &&
+                newTx.type == TransactionType.EXPENSE &&
+                newTx.installmentMonths > 1
+            if (shouldSplitInstallments) {
+                transactionDao.delete(oldTx)
+                insertInstallments(newTx, newTx.installmentMonths)
+            } else {
+                transactionDao.update(newTx)
+                if (newTx.isConfirmed) {
+                    applyBalanceImpact(newTx, multiplier = 1.0)
+                }
             }
         }
         onDataChanged()
@@ -380,7 +418,21 @@ class MoneyRepository(
     }
 
     suspend fun deleteAccount(account: AccountEntity) {
-        accountDao.delete(account)
+        db.withTransaction {
+            val related = transactionDao.getTransactionsForAccount(account.id)
+            for (tx in related) {
+                if (!tx.isConfirmed || tx.type != TransactionType.TRANSFER) continue
+                if (tx.accountId == account.id && tx.toAccountId != null && tx.toAccountId != account.id) {
+                    // Outgoing transfer will be cascade-deleted; undo its credit on destination account
+                    accountDao.updateBalance(tx.toAccountId, -tx.amount)
+                } else if (tx.toAccountId == account.id && tx.accountId != account.id) {
+                    // Incoming transfer won't cascade-delete; undo debit+fee on source account and remove row
+                    accountDao.updateBalance(tx.accountId, tx.amount + tx.feeAmount)
+                    transactionDao.delete(tx)
+                }
+            }
+            accountDao.delete(account)
+        }
         onDataChanged()
     }
 
@@ -416,6 +468,7 @@ class MoneyRepository(
                 }
                 transactionDao.reassignCategory(category.id, fallback.id)
                 ruleDao.reassignCategory(category.id, fallback.id)
+                budgetDao.deleteByCategoryId(category.id)
                 categoryDao.deleteSubcategories(category.id)
             } else {
                 transactionDao.clearSubcategoryInTransactions(category.parentId, category.name)

@@ -90,6 +90,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
@@ -423,6 +424,7 @@ fun TransactionEntryScreen(
         )
 
         if (keepAdding) {
+            errorMessage = null
             amountExpr = ""
             feeExpr = ""
             note = ""
@@ -551,7 +553,7 @@ fun TransactionEntryScreen(
                                 )
                             }
                         }
-                        if (!smsSuffixToLink.isNullOrBlank() && currentAccount != null && currentAccount.accountNumberSuffix != smsSuffixToLink) {
+                        if (!smsSuffixToLink.isNullOrBlank() && currentAccount != null && currentAccount.accountNumberSuffix.isNullOrBlank()) {
                             Spacer(modifier = Modifier.height(4.dp))
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -916,7 +918,9 @@ fun TransactionEntryScreen(
 
                         DropdownMenu(
                             expanded = activeField == EntryFieldFocus.NOTE && noteSuggestions.isNotEmpty(),
-                            onDismissRequest = {},
+                            onDismissRequest = {
+                                if (activeField == EntryFieldFocus.NOTE) activeField = EntryFieldFocus.NONE
+                            },
                             properties = PopupProperties(focusable = false),
                             modifier = Modifier
                                 .width(230.dp)
@@ -1040,7 +1044,13 @@ fun TransactionEntryScreen(
                                 onValueChange = { description = it },
                                 textStyle = TextStyle(fontSize = 14.sp, color = colors.textPrimary),
                                 cursorBrush = SolidColor(typeAccent),
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .onFocusChanged { state ->
+                                        if (state.isFocused && activeField == EntryFieldFocus.NOTE) {
+                                            activeField = EntryFieldFocus.NONE
+                                        }
+                                    }
                             )
                         }
                         IconButton(onClick = { imagePickerLauncher.launch("image/*") }, modifier = Modifier.size(34.dp)) {
@@ -2314,7 +2324,8 @@ fun evaluateMathExpression(expr: String): Double? {
                 if (eat('*'.code)) x *= parseFactor()
                 else if (eat('/'.code)) {
                     val d = parseFactor()
-                    if (d != 0.0) x /= d
+                    if (d == 0.0) throw ArithmeticException("Division by zero")
+                    x /= d
                 } else break
             }
             x
@@ -2331,6 +2342,9 @@ fun evaluateMathExpression(expr: String): Double? {
         }
 
         nextChar()
-        parseExpression()
+        val result = parseExpression()
+        if (pos < clean.length) throw IllegalArgumentException("Unexpected trailing token")
+        if (result.isNaN() || result.isInfinite()) throw ArithmeticException("Invalid result")
+        result
     }.getOrNull()
 }

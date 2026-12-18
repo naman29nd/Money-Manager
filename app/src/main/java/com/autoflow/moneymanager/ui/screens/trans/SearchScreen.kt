@@ -89,7 +89,8 @@ fun SearchScreen(
     }
 
     val income = results.filter { it.transaction.type == TransactionType.INCOME }.sumOf { it.transaction.amount }
-    val expense = results.filter { it.transaction.type == TransactionType.EXPENSE }.sumOf { it.transaction.amount }
+    val expense = results.filter { it.transaction.type == TransactionType.EXPENSE }.sumOf { it.transaction.amount } +
+        if (settings.transferAsExpense) results.filter { it.transaction.type == TransactionType.TRANSFER }.sumOf { it.transaction.amount } else 0.0
 
     Surface(
         color = colors.canvasBg,

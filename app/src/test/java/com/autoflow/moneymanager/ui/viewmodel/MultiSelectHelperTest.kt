@@ -70,4 +70,37 @@ class MultiSelectHelperTest {
         assertEquals(listOf(1, 2, 3), reordered.map { it.orderSeq })
         assertEquals(listOf(3L, 1L, 2L), reordered.map { it.id })
     }
+
+    @Test
+    fun `getWeekBounds respects configured weekStartDay`() {
+        // Wednesday 2026-12-16
+        val wed = Calendar.getInstance().apply {
+            set(2026, Calendar.DECEMBER, 16, 12, 0, 0)
+            set(Calendar.MILLISECOND, 0)
+        }.timeInMillis
+
+        val (sunStart, sunEnd) = MainViewModel.getWeekBounds(0, Calendar.SUNDAY, wed)
+        val sunCal = Calendar.getInstance().apply { timeInMillis = sunStart }
+        val satCal = Calendar.getInstance().apply { timeInMillis = sunEnd }
+        assertEquals(Calendar.SUNDAY, sunCal.get(Calendar.DAY_OF_WEEK))
+        assertEquals(13, sunCal.get(Calendar.DAY_OF_MONTH))
+        assertEquals(Calendar.SATURDAY, satCal.get(Calendar.DAY_OF_WEEK))
+        assertEquals(19, satCal.get(Calendar.DAY_OF_MONTH))
+
+        val (monStart, monEnd) = MainViewModel.getWeekBounds(0, Calendar.MONDAY, wed)
+        val monCal = Calendar.getInstance().apply { timeInMillis = monStart }
+        val endSunCal = Calendar.getInstance().apply { timeInMillis = monEnd }
+        assertEquals(Calendar.MONDAY, monCal.get(Calendar.DAY_OF_WEEK))
+        assertEquals(14, monCal.get(Calendar.DAY_OF_MONTH))
+        assertEquals(Calendar.SUNDAY, endSunCal.get(Calendar.DAY_OF_WEEK))
+        assertEquals(20, endSunCal.get(Calendar.DAY_OF_MONTH))
+    }
+
+    @Test
+    fun `evaluateMathExpression rejects division by zero and trailing junk`() {
+        org.junit.Assert.assertNull(com.autoflow.moneymanager.ui.screens.entry.evaluateMathExpression("100/0"))
+        org.junit.Assert.assertNull(com.autoflow.moneymanager.ui.screens.entry.evaluateMathExpression("50(2)"))
+        org.junit.Assert.assertNull(com.autoflow.moneymanager.ui.screens.entry.evaluateMathExpression("100)5"))
+        assertEquals(150.0, com.autoflow.moneymanager.ui.screens.entry.evaluateMathExpression("(100+50)*2/2")!!, 0.001)
+    }
 }

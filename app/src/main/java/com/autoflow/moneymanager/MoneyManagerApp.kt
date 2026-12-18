@@ -5,8 +5,12 @@ import com.autoflow.moneymanager.data.local.MoneyManagerDatabase
 import com.autoflow.moneymanager.data.local.SettingsManager
 import com.autoflow.moneymanager.data.repository.MoneyRepository
 import com.autoflow.moneymanager.engine.DailyReminderScheduler
-import com.autoflow.moneymanager.engine.memory.MerchantMemoryEngine
+import com.autoflow.moneymanager.engine.RepeatTransactionProcessor
 import com.autoflow.moneymanager.engine.notification.NotificationEngine
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 
 class MoneyManagerApp : Application() {
 
@@ -19,9 +23,6 @@ class MoneyManagerApp : Application() {
     lateinit var settingsManager: SettingsManager
         private set
 
-    lateinit var merchantMemoryEngine: MerchantMemoryEngine
-        private set
-
     val merchantLearningEngine: com.autoflow.moneymanager.engine.MerchantLearningEngine
         get() = com.autoflow.moneymanager.engine.MerchantLearningEngine.getInstance(this)
 
@@ -32,9 +33,11 @@ class MoneyManagerApp : Application() {
             com.autoflow.moneymanager.ui.widget.MoneyWidgetUpdater.refreshAll(this)
         }
         settingsManager = SettingsManager(this)
-        merchantMemoryEngine = MerchantMemoryEngine(repository)
 
         NotificationEngine.createNotificationChannel(this)
         DailyReminderScheduler.scheduleAll(this)
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            runCatching { RepeatTransactionProcessor.processDueRepeats(this@MoneyManagerApp) }
+        }
     }
 }

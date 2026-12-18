@@ -70,4 +70,9 @@ class AppUpdaterTest {
         assertTrue(parsed.completeLogLines.any { !it.second && it.first.contains("MIGRATION_4_5") })
         assertFalse(parsed.highlights.any { it.contains("**") || it.contains("`") || it.contains("###") })
     }
+
+    @Test(expected = IllegalArgumentException::class)
+    fun testParseMalformedJsonThrowsInsteadOfHanging() {
+        AppUpdater.parseReleaseJson("{ broken html portal }")
+    }
 }

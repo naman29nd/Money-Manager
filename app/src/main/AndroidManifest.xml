@@ -83,15 +83,6 @@
 
         <!-- Broadcast Receiver for Notification Action Buttons [✓ Yes] and [Dismiss] -->
         <receiver
-            android:name=".engine.ConfirmTransactionReceiver"
-            android:exported="false">
-            <intent-filter>
-                <action android:name="com.naman.moneymanager.ACTION_CONFIRM_TRANSACTION" />
-                <action android:name="com.naman.moneymanager.ACTION_DISMISS_NOTIFICATION" />
-            </intent-filter>
-        </receiver>
-
-        <receiver
             android:name=".receiver.TransactionActionReceiver"
             android:exported="false">
             <intent-filter>

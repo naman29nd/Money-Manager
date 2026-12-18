@@ -10,7 +10,10 @@ import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.room.withTransaction
 import com.autoflow.moneymanager.MoneyManagerApp
+import com.autoflow.moneymanager.data.local.MoneyManagerDatabase
+import com.autoflow.moneymanager.data.local.entity.MerchantRuleEntity
 import com.autoflow.moneymanager.data.repository.ExpenseSplitSpec
 import com.autoflow.moneymanager.data.local.AppSettings
 import com.autoflow.moneymanager.data.local.CurrencyOption
@@ -173,8 +176,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // Daily grouped transactions
     val dailyGroups: StateFlow<List<DayTransactionGroup>> = periodTransactions
-        .combine(settings) { txs, _ ->
-            buildDailyGroups(txs)
+        .combine(settings) { txs, cfg ->
+            buildDailyGroups(txs, cfg.transferAsExpense)
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     // Period summary bar for Trans. (Monthly for Daily/Calendar/Total, Yearly for Monthly tab!)
@@ -210,7 +213,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         settings,
         _filter
     ) { all, monthCal, cfg, flt ->
-        buildCalendarCells(all.filter { it.transaction.isConfirmed && matchesFilter(it, flt) }, monthCal, cfg.weekStartDay)
+        buildCalendarCells(
+            txs = all.filter { it.transaction.isConfirmed && matchesFilter(it, flt) },
+            monthCal = monthCal,
+            weekStartDay = cfg.weekStartDay,
+            transferAsExpense = cfg.transferAsExpense
+        )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     // Monthly 12-month summary for selected year
@@ -223,7 +231,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         buildMonthlyBreakdown(
             year = monthCal.get(Calendar.YEAR),
             monthStartDay = cfg.monthStartDay,
-            txs = all.filter { it.transaction.isConfirmed && matchesFilter(it, flt) }
+            txs = all.filter { it.transaction.isConfirmed && matchesFilter(it, flt) },
+            transferAsExpense = cfg.transferAsExpense
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -246,13 +255,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val statsPeriodLabel: StateFlow<String> = combine(
         _selectedMonthCal,
         _statsPeriodMode,
-        _statsWeekOffset
-    ) { monthCal, mode, weekOff ->
+        _statsWeekOffset,
+        settings
+    ) { monthCal, mode, weekOff, cfg ->
         when (mode) {
             StatsPeriodMode.MONTHLY -> SimpleDateFormat("MMM yyyy", Locale.ENGLISH).format(monthCal.time)
             StatsPeriodMode.ANNUALLY -> monthCal.get(Calendar.YEAR).toString()
             StatsPeriodMode.WEEKLY -> {
-                val (s, e) = getWeekBounds(weekOff)
+                val (s, e) = getWeekBounds(weekOff, cfg.weekStartDay)
                 val fmt = SimpleDateFormat("dd.MM", Locale.ENGLISH)
                 "${fmt.format(Date(s))} ~ ${fmt.format(Date(e))}"
             }
@@ -269,7 +279,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val (s, e) = when (mode) {
             StatsPeriodMode.MONTHLY -> getBillingPeriodBounds(monthCal, cfg.monthStartDay)
             StatsPeriodMode.ANNUALLY -> getYearBounds(monthCal.get(Calendar.YEAR), cfg.monthStartDay)
-            StatsPeriodMode.WEEKLY -> getWeekBounds(weekOff)
+            StatsPeriodMode.WEEKLY -> getWeekBounds(weekOff, cfg.weekStartDay)
         }
         all.filter { it.transaction.isConfirmed && it.transaction.timestamp in s..e }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -278,8 +288,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         list.filter { it.transaction.type == TransactionType.INCOME }.sumOf { it.transaction.amount }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0.0)
 
-    val statsTotalExpense: StateFlow<Double> = statsFilteredTransactions.combine(settings) { list, _ ->
-        list.filter { it.transaction.type == TransactionType.EXPENSE }.sumOf { it.transaction.amount }
+    val statsTotalExpense: StateFlow<Double> = statsFilteredTransactions.combine(settings) { list, cfg ->
+        sumExpenses(list, cfg.transferAsExpense)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0.0)
 
     val statsBreakdown: StateFlow<List<CategoryBreakdown>> = combine(
@@ -756,10 +766,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun linkAccountSuffix(accountId: Long, suffix: String) {
         viewModelScope.launch {
-            val acc = repository.getAccountById(accountId) ?: return@launch
-            if (acc.accountNumberSuffix.isNullOrBlank()) {
-                repository.updateAccount(acc.copy(accountNumberSuffix = suffix))
-            }
+            repository.linkAccountSuffixIfEmpty(accountId, suffix)
         }
     }
 
@@ -830,7 +837,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     suspend fun exportBackupJson(): Result<Uri> = withContext(Dispatchers.IO) {
         runCatching {
             val root = JSONObject()
-            root.put("version", 1)
+            root.put("version", 2)
             root.put("exportedAt", System.currentTimeMillis())
 
             val accArr = JSONArray()
@@ -849,9 +856,62 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     put("accountNumberSuffix", a.accountNumberSuffix ?: "")
                     put("ignoreAutoSms", a.ignoreAutoSms)
                     put("orderSeq", a.orderSeq)
+                    put("settlementDay", a.settlementDay ?: JSONObject.NULL)
+                    put("paymentDay", a.paymentDay ?: JSONObject.NULL)
+                    put("description", a.description)
                 })
             }
             root.put("accounts", accArr)
+
+            val catArr = JSONArray()
+            val catNameById = categories.value.associate { it.id to it.name }
+            categories.value.forEach { c ->
+                catArr.put(JSONObject().apply {
+                    put("id", c.id)
+                    put("name", c.name)
+                    put("icon", c.icon)
+                    put("type", c.type.name)
+                    put("parentId", c.parentId ?: JSONObject.NULL)
+                    put("orderSeq", c.orderSeq)
+                    put("colorHex", c.colorHex)
+                })
+            }
+            root.put("categories", catArr)
+
+            val budgetArr = JSONArray()
+            allBudgets.value.forEach { b ->
+                budgetArr.put(JSONObject().apply {
+                    put("categoryName", b.categoryId?.let { catNameById[it] } ?: "")
+                    put("type", b.type.name)
+                    put("amount", b.amount)
+                    put("periodType", b.periodType)
+                })
+            }
+            root.put("budgets", budgetArr)
+
+            val tagArr = JSONArray()
+            allTags.value.forEach { tg ->
+                tagArr.put(JSONObject().apply {
+                    put("name", tg.name)
+                    put("orderSeq", tg.orderSeq)
+                })
+            }
+            root.put("tags", tagArr)
+
+            val ruleArr = JSONArray()
+            repository.getAllRulesList().forEach { r ->
+                ruleArr.put(JSONObject().apply {
+                    put("merchantPattern", r.merchantPattern)
+                    put("categoryName", catNameById[r.categoryId] ?: "Other")
+                    put("accountName", r.defaultAccountId?.let { id -> accounts.value.firstOrNull { it.id == id }?.name } ?: "")
+                    put("hitCount", r.hitCount)
+                    put("isIgnored", r.isIgnored)
+                    put("defaultNote", r.defaultNote)
+                    put("subcategoryName", r.subcategoryName ?: "")
+                    put("lastAmount", r.lastAmount ?: JSONObject.NULL)
+                })
+            }
+            root.put("merchantRules", ruleArr)
 
             val txArr = JSONArray()
             allTransactions.value.filter { it.transaction.isConfirmed }.forEach { d ->
@@ -864,10 +924,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     put("categoryName", d.category?.name ?: "Other")
                     put("subcategoryName", t.subcategoryName ?: "")
                     put("feeAmount", t.feeAmount)
+                    put("currencySymbol", t.currencySymbol)
                     put("note", t.note)
                     put("description", t.description)
                     put("tags", t.tags)
                     put("timestamp", t.timestamp)
+                    put("repeatType", t.repeatType)
+                    put("installmentMonths", t.installmentMonths)
                     put("isBookmarked", t.isBookmarked)
                 })
             }
@@ -910,79 +973,248 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 ?: error("Cannot read backup file")
             val root = JSONObject(content)
             val txArr = root.optJSONArray("transactions") ?: JSONArray()
-            val allAccs = repository.getAllAccountsList()
-            val allCats = repository.getAllCategoriesList()
-            var importedCount = 0
+            val accArr = root.optJSONArray("accounts") ?: JSONArray()
+            val catArr = root.optJSONArray("categories")
+            val budgetArr = root.optJSONArray("budgets")
+            val tagArr = root.optJSONArray("tags")
+            val ruleArr = root.optJSONArray("merchantRules")
+            val noteArr = root.optJSONArray("notes")
+            val defaultSym = settings.value.currencySymbol
 
-            val accArr = root.optJSONArray("accounts")
-            if (accArr != null) {
+            var importedCount = 0
+            app.database.withTransaction {
+                val accDao = app.database.accountDao()
+                val catDao = app.database.categoryDao()
+                val txDao = app.database.transactionDao()
+                val budgetDao = app.database.budgetDao()
+                val noteDao = app.database.noteDao()
+                val tagDao = app.database.tagDao()
+                val ruleDao = app.database.merchantRuleDao()
+
+                // Full clean restore so restoring never duplicates entries or doubles balances
+                txDao.deleteAll()
+                budgetDao.deleteAll()
+                noteDao.deleteAll()
+                tagDao.deleteAll()
+                ruleDao.deleteAll()
+                accDao.deleteAll()
+                catDao.deleteAll()
+
+                // 1. Restore categories (or seed defaults for legacy v1 backups without categories)
+                val catIdByOldId = mutableMapOf<Long, Long>()
+                if (catArr != null && catArr.length() > 0) {
+                    val mainDefs = mutableListOf<JSONObject>()
+                    val subDefs = mutableListOf<JSONObject>()
+                    for (i in 0 until catArr.length()) {
+                        val obj = catArr.getJSONObject(i)
+                        if (obj.isNull("parentId")) mainDefs.add(obj) else subDefs.add(obj)
+                    }
+                    for (obj in mainDefs) {
+                        val oldId = obj.optLong("id", 0L)
+                        val type = runCatching { TransactionType.valueOf(obj.optString("type", "EXPENSE")) }
+                            .getOrDefault(TransactionType.EXPENSE)
+                        val newId = catDao.insert(
+                            CategoryEntity(
+                                name = obj.optString("name", "Other"),
+                                icon = obj.optString("icon", ""),
+                                type = type,
+                                parentId = null,
+                                orderSeq = obj.optInt("orderSeq", 0),
+                                colorHex = obj.optLong("colorHex", 0xFFFF603BL)
+                            )
+                        )
+                        if (oldId != 0L) catIdByOldId[oldId] = newId
+                    }
+                    for (obj in subDefs) {
+                        val oldParentId = obj.optLong("parentId", 0L)
+                        val newParentId = catIdByOldId[oldParentId] ?: continue
+                        val type = runCatching { TransactionType.valueOf(obj.optString("type", "EXPENSE")) }
+                            .getOrDefault(TransactionType.EXPENSE)
+                        catDao.insert(
+                            CategoryEntity(
+                                name = obj.optString("name", "Other"),
+                                icon = obj.optString("icon", ""),
+                                type = type,
+                                parentId = newParentId,
+                                orderSeq = obj.optInt("orderSeq", 0),
+                                colorHex = obj.optLong("colorHex", 0xFFFF603BL)
+                            )
+                        )
+                    }
+                } else {
+                    MoneyManagerDatabase.populateInitialData(app.database)
+                }
+
+                // 2. Restore accounts with all metadata & balances
+                val exportedBalances = mutableMapOf<Long, Double>()
+                var hasExportedBalance = false
                 for (i in 0 until accArr.length()) {
                     val obj = accArr.getJSONObject(i)
-                    val name = obj.getString("name")
-                    if (allAccs.none { it.name.equals(name, ignoreCase = true) }) {
-                        val type = runCatching { AccountType.valueOf(obj.optString("type", "BANK")) }.getOrDefault(AccountType.BANK)
-                        repository.addAccount(
-                            AccountEntity(
-                                name = name,
+                    val type = runCatching { AccountType.valueOf(obj.optString("type", "BANK")) }
+                        .getOrDefault(AccountType.BANK)
+                    val initAmt = obj.optDouble("initialAmount", 0.0)
+                    val savedBal = if (obj.has("balance") && !obj.isNull("balance")) {
+                        hasExportedBalance = true
+                        obj.optDouble("balance", initAmt)
+                    } else initAmt
+                    val settleDay = if (obj.has("settlementDay") && !obj.isNull("settlementDay")) obj.optInt("settlementDay") else null
+                    val payDay = if (obj.has("paymentDay") && !obj.isNull("paymentDay")) obj.optInt("paymentDay") else null
+                    val insertedId = accDao.insert(
+                        AccountEntity(
+                            name = obj.optString("name", "Account"),
+                            type = type,
+                            groupName = obj.optString("groupName", type.defaultGroupName),
+                            balance = initAmt,
+                            initialAmount = initAmt,
+                            currency = obj.optString("currency", defaultSym),
+                            isDefault = obj.optBoolean("isDefault", false),
+                            includeInTotals = obj.optBoolean("includeInTotals", true),
+                            isHidden = obj.optBoolean("isHidden", false),
+                            accountNumberSuffix = obj.optString("accountNumberSuffix", "").takeIf { it.isNotBlank() },
+                            ignoreAutoSms = obj.optBoolean("ignoreAutoSms", false),
+                            orderSeq = obj.optInt("orderSeq", i + 1),
+                            settlementDay = settleDay,
+                            paymentDay = payDay,
+                            description = obj.optString("description", "")
+                        )
+                    )
+                    exportedBalances[insertedId] = savedBal
+                }
+
+                if (accDao.getAllAccounts().isEmpty()) {
+                    MoneyManagerDatabase.populateInitialData(app.database)
+                }
+                val updatedAccs = accDao.getAllAccounts()
+                val allCats = catDao.getAllCategories()
+                val fallbackAcc = updatedAccs.firstOrNull() ?: error("No accounts available after restore")
+                val fallbackCat = allCats.firstOrNull { it.parentId == null && it.name.equals("Other", true) }
+                    ?: allCats.firstOrNull()
+                    ?: CategoryEntity(
+                        id = catDao.insert(CategoryEntity(name = "Other", icon = "", type = TransactionType.EXPENSE)),
+                        name = "Other",
+                        icon = "",
+                        type = TransactionType.EXPENSE
+                    )
+
+                // 3. Restore transactions directly (no double-splitting or duplicate tags)
+                for (i in 0 until txArr.length()) {
+                    val obj = txArr.getJSONObject(i)
+                    val type = runCatching { TransactionType.valueOf(obj.getString("type")) }.getOrDefault(TransactionType.EXPENSE)
+                    val accName = obj.optString("accountName", "Cash")
+                    val toAccName = obj.optString("toAccountName", "")
+                    val catName = obj.optString("categoryName", "Other")
+                    val acc = updatedAccs.firstOrNull { it.name.equals(accName, true) } ?: fallbackAcc
+                    val toAcc = if (toAccName.isNotBlank()) updatedAccs.firstOrNull { it.name.equals(toAccName, true) } else null
+                    val cat = allCats.firstOrNull { it.name.equals(catName, true) && it.type == type && it.parentId == null }
+                        ?: allCats.firstOrNull { it.type == type && it.parentId == null }
+                        ?: fallbackCat
+                    val amount = obj.getDouble("amount")
+                    val feeAmount = obj.optDouble("feeAmount", 0.0)
+                    txDao.insert(
+                        TransactionEntity(
+                            type = type,
+                            amount = amount,
+                            accountId = acc.id,
+                            toAccountId = if (type == TransactionType.TRANSFER) toAcc?.id else null,
+                            categoryId = cat.id,
+                            payee = obj.optString("note", ""),
+                            note = obj.optString("note", ""),
+                            description = obj.optString("description", ""),
+                            tags = obj.optString("tags", ""),
+                            subcategoryName = obj.optString("subcategoryName", "").takeIf { it.isNotBlank() },
+                            feeAmount = feeAmount,
+                            currencySymbol = obj.optString("currencySymbol", defaultSym).ifBlank { defaultSym },
+                            timestamp = obj.optLong("timestamp", System.currentTimeMillis()),
+                            repeatType = obj.optString("repeatType", "NONE"),
+                            installmentMonths = obj.optInt("installmentMonths", 1),
+                            isBookmarked = obj.optBoolean("isBookmarked", false),
+                            isConfirmed = true
+                        )
+                    )
+                    if (!hasExportedBalance) {
+                        when (type) {
+                            TransactionType.EXPENSE -> accDao.updateBalance(acc.id, -amount)
+                            TransactionType.INCOME -> accDao.updateBalance(acc.id, amount)
+                            TransactionType.TRANSFER -> {
+                                accDao.updateBalance(acc.id, -(amount + feeAmount))
+                                toAcc?.let { accDao.updateBalance(it.id, amount) }
+                            }
+                        }
+                    }
+                    importedCount++
+                }
+
+                if (hasExportedBalance) {
+                    exportedBalances.forEach { (accId, bal) ->
+                        accDao.setBalance(accId, bal)
+                    }
+                }
+
+                // 4. Restore tags, budgets, merchant rules & notes
+                if (tagArr != null) {
+                    for (i in 0 until tagArr.length()) {
+                        val obj = tagArr.getJSONObject(i)
+                        val name = obj.optString("name", "").trim()
+                        if (name.isNotBlank()) tagDao.insert(TagEntity(name = name, orderSeq = obj.optInt("orderSeq", i + 1)))
+                    }
+                }
+                if (budgetArr != null) {
+                    for (i in 0 until budgetArr.length()) {
+                        val obj = budgetArr.getJSONObject(i)
+                        val cName = obj.optString("categoryName", "")
+                        val type = runCatching { TransactionType.valueOf(obj.optString("type", "EXPENSE")) }
+                            .getOrDefault(TransactionType.EXPENSE)
+                        val catId = if (cName.isBlank()) null else allCats.firstOrNull { it.name.equals(cName, true) && it.type == type && it.parentId == null }?.id
+                        budgetDao.upsert(
+                            BudgetEntity(
+                                categoryId = catId,
                                 type = type,
-                                groupName = obj.optString("groupName", type.defaultGroupName),
-                                balance = obj.optDouble("initialAmount", 0.0),
-                                initialAmount = obj.optDouble("initialAmount", 0.0),
-                                currency = obj.optString("currency", settings.value.currencySymbol),
-                                accountNumberSuffix = obj.optString("accountNumberSuffix", "").takeIf { it.isNotBlank() },
-                                ignoreAutoSms = obj.optBoolean("ignoreAutoSms", false)
+                                amount = obj.optDouble("amount", 0.0),
+                                periodType = obj.optString("periodType", "MONTHLY")
+                            )
+                        )
+                    }
+                }
+                if (ruleArr != null) {
+                    for (i in 0 until ruleArr.length()) {
+                        val obj = ruleArr.getJSONObject(i)
+                        val pattern = obj.optString("merchantPattern", "").trim().lowercase()
+                        if (pattern.isBlank()) continue
+                        val cName = obj.optString("categoryName", "Other")
+                        val aName = obj.optString("accountName", "")
+                        val catId = allCats.firstOrNull { it.name.equals(cName, true) && it.parentId == null }?.id ?: fallbackCat.id
+                        val accId = if (aName.isNotBlank()) updatedAccs.firstOrNull { it.name.equals(aName, true) }?.id else null
+                        val lastAmt = if (obj.has("lastAmount") && !obj.isNull("lastAmount")) obj.optDouble("lastAmount") else null
+                        ruleDao.insertOrUpdate(
+                            MerchantRuleEntity(
+                                merchantPattern = pattern,
+                                categoryId = catId,
+                                defaultAccountId = accId,
+                                hitCount = obj.optInt("hitCount", 1),
+                                isIgnored = obj.optBoolean("isIgnored", false),
+                                defaultNote = obj.optString("defaultNote", ""),
+                                subcategoryName = obj.optString("subcategoryName", "").takeIf { it.isNotBlank() },
+                                lastAmount = lastAmt
+                            )
+                        )
+                    }
+                }
+                if (noteArr != null) {
+                    for (i in 0 until noteArr.length()) {
+                        val obj = noteArr.getJSONObject(i)
+                        noteDao.upsert(
+                            NoteEntity(
+                                title = obj.optString("title", ""),
+                                content = obj.optString("content", ""),
+                                colorHex = obj.optLong("colorHex", 0xFFFFFFFF),
+                                isPinned = obj.optBoolean("isPinned", false),
+                                timestamp = obj.optLong("timestamp", System.currentTimeMillis())
                             )
                         )
                     }
                 }
             }
-            val updatedAccs = repository.getAllAccountsList()
-            for (i in 0 until txArr.length()) {
-                val obj = txArr.getJSONObject(i)
-                val type = runCatching { TransactionType.valueOf(obj.getString("type")) }.getOrDefault(TransactionType.EXPENSE)
-                val accName = obj.optString("accountName", "Cash")
-                val toAccName = obj.optString("toAccountName", "")
-                val catName = obj.optString("categoryName", "Other")
-                val acc = updatedAccs.firstOrNull { it.name.equals(accName, true) } ?: updatedAccs.first()
-                val toAcc = if (toAccName.isNotBlank()) updatedAccs.firstOrNull { it.name.equals(toAccName, true) } else null
-                val cat = allCats.firstOrNull { it.name.equals(catName, true) && it.type == type && it.parentId == null }
-                    ?: allCats.firstOrNull { it.type == type && it.parentId == null }
-                    ?: allCats.first()
-                repository.saveTransaction(
-                    TransactionEntity(
-                        type = type,
-                        amount = obj.getDouble("amount"),
-                        accountId = acc.id,
-                        toAccountId = toAcc?.id,
-                        categoryId = cat.id,
-                        payee = obj.optString("note", ""),
-                        note = obj.optString("note", ""),
-                        description = obj.optString("description", ""),
-                        tags = obj.optString("tags", ""),
-                        subcategoryName = obj.optString("subcategoryName", "").takeIf { it.isNotBlank() },
-                        feeAmount = obj.optDouble("feeAmount", 0.0),
-                        timestamp = obj.optLong("timestamp", System.currentTimeMillis()),
-                        isBookmarked = obj.optBoolean("isBookmarked", false),
-                        isConfirmed = true
-                    )
-                )
-                importedCount++
-            }
-            val noteArr = root.optJSONArray("notes")
-            if (noteArr != null) {
-                for (i in 0 until noteArr.length()) {
-                    val obj = noteArr.getJSONObject(i)
-                    repository.upsertNote(
-                        NoteEntity(
-                            title = obj.optString("title", ""),
-                            content = obj.optString("content", ""),
-                            colorHex = obj.optLong("colorHex", 0xFFFFFFFF),
-                            isPinned = obj.optBoolean("isPinned", false),
-                            timestamp = obj.optLong("timestamp", System.currentTimeMillis())
-                        )
-                    )
-                }
-            }
+            com.autoflow.moneymanager.ui.widget.MoneyWidgetUpdater.refreshAll(app)
             importedCount
         }
     }
@@ -1036,7 +1268,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return true
     }
 
-    private fun buildDailyGroups(txs: List<TransactionWithDetails>): List<DayTransactionGroup> {
+    private fun sumExpenses(list: List<TransactionWithDetails>, transferAsExpense: Boolean): Double {
+        return list.filter { it.transaction.type == TransactionType.EXPENSE }.sumOf { it.transaction.amount } +
+            if (transferAsExpense) list.filter { it.transaction.type == TransactionType.TRANSFER }.sumOf { it.transaction.amount } else 0.0
+    }
+
+    private fun buildDailyGroups(
+        txs: List<TransactionWithDetails>,
+        transferAsExpense: Boolean = false
+    ): List<DayTransactionGroup> {
         val dayKeyFmt = SimpleDateFormat("yyyy-MM-dd", Locale.ENGLISH)
         val dayNumFmt = SimpleDateFormat("dd", Locale.ENGLISH)
         val dowFmt = SimpleDateFormat("EEE", Locale.ENGLISH)
@@ -1057,7 +1297,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     yearMonthText = ymFmt.format(d),
                     dayTimestamp = ts,
                     totalIncome = list.filter { it.transaction.type == TransactionType.INCOME }.sumOf { it.transaction.amount },
-                    totalExpense = list.filter { it.transaction.type == TransactionType.EXPENSE }.sumOf { it.transaction.amount },
+                    totalExpense = sumExpenses(list, transferAsExpense),
                     transactions = list.sortedByDescending { it.transaction.timestamp }
                 )
             }
@@ -1066,7 +1306,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun buildCalendarCells(
         txs: List<TransactionWithDetails>,
         monthCal: Calendar,
-        weekStartDay: Int
+        weekStartDay: Int,
+        transferAsExpense: Boolean = false
     ): List<CalendarDayCell> {
         val dayKeyFmt = SimpleDateFormat("yyyy-MM-dd", Locale.ENGLISH)
         val byDay = txs.groupBy { dayKeyFmt.format(Date(it.transaction.timestamp)) }
@@ -1097,7 +1338,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val key = String.format(Locale.ENGLISH, "%04d-%02d-%02d", y, m + 1, d)
             val items = byDay[key].orEmpty()
             val inc = items.filter { it.transaction.type == TransactionType.INCOME }.sumOf { it.transaction.amount }
-            val exp = items.filter { it.transaction.type == TransactionType.EXPENSE }.sumOf { it.transaction.amount }
+            val exp = sumExpenses(items, transferAsExpense)
             val isToday = y == todayCal.get(Calendar.YEAR) && m == todayCal.get(Calendar.MONTH) && d == todayCal.get(Calendar.DAY_OF_MONTH)
 
             cells.add(
@@ -1122,7 +1363,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun buildMonthlyBreakdown(
         year: Int,
         monthStartDay: Int,
-        txs: List<TransactionWithDetails>
+        txs: List<TransactionWithDetails>,
+        transferAsExpense: Boolean = false
     ): List<MonthlyBreakdownRow> {
         val monthShortFmt = SimpleDateFormat("MMM", Locale.ENGLISH)
         val rangeFmt = SimpleDateFormat("dd.MM", Locale.ENGLISH)
@@ -1137,7 +1379,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val (s, e) = getBillingPeriodBounds(cal, monthStartDay)
             val monthTxs = txs.filter { it.transaction.timestamp in s..e }
             val inc = monthTxs.filter { it.transaction.type == TransactionType.INCOME }.sumOf { it.transaction.amount }
-            val exp = monthTxs.filter { it.transaction.type == TransactionType.EXPENSE }.sumOf { it.transaction.amount }
+            val exp = sumExpenses(monthTxs, transferAsExpense)
 
             // Weekly slices inside month
             val weeks = mutableListOf<WeeklyBreakdownRow>()
@@ -1148,13 +1390,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 cursor.set(Calendar.HOUR_OF_DAY, 23)
                 cursor.set(Calendar.MINUTE, 59)
                 cursor.set(Calendar.SECOND, 59)
+                cursor.set(Calendar.MILLISECOND, 999)
                 val wEnd = minOf(cursor.timeInMillis, e)
                 val wTxs = monthTxs.filter { it.transaction.timestamp in wStart..wEnd }
                 weeks.add(
                     WeeklyBreakdownRow(
                         label = "${rangeFmt.format(Date(wStart))} ~ ${rangeFmt.format(Date(wEnd))}",
                         income = wTxs.filter { it.transaction.type == TransactionType.INCOME }.sumOf { it.transaction.amount },
-                        expense = wTxs.filter { it.transaction.type == TransactionType.EXPENSE }.sumOf { it.transaction.amount },
+                        expense = sumExpenses(wTxs, transferAsExpense),
                         transactions = wTxs
                     )
                 )
@@ -1162,6 +1405,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 cursor.set(Calendar.HOUR_OF_DAY, 0)
                 cursor.set(Calendar.MINUTE, 0)
                 cursor.set(Calendar.SECOND, 0)
+                cursor.set(Calendar.MILLISECOND, 0)
             }
 
             result.add(
@@ -1193,8 +1437,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val currentTxs = all.filter { it.transaction.isConfirmed && it.transaction.timestamp in s..e }
         val prevTxs = all.filter { it.transaction.isConfirmed && it.transaction.timestamp in ps..pe }
 
-        val curTotalExpense = currentTxs.filter { it.transaction.type == TransactionType.EXPENSE }.sumOf { it.transaction.amount }
-        val prevTotalExpense = prevTxs.filter { it.transaction.type == TransactionType.EXPENSE }.sumOf { it.transaction.amount }
+        val curTotalExpense = sumExpenses(currentTxs, cfg.transferAsExpense)
+        val prevTotalExpense = sumExpenses(prevTxs, cfg.transferAsExpense)
         val pctCompared = when {
             prevTotalExpense > 0 -> Math.round((curTotalExpense / prevTotalExpense) * 100.0).toInt()
             curTotalExpense > 0 -> 100
@@ -1285,14 +1529,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return s.timeInMillis to e.timeInMillis
         }
 
-        fun getWeekBounds(weekOffset: Int): Pair<Long, Long> {
+        fun getWeekBounds(
+            weekOffset: Int,
+            weekStartDay: Int = Calendar.SUNDAY,
+            anchorMs: Long = System.currentTimeMillis()
+        ): Pair<Long, Long> {
             val s = Calendar.getInstance().apply {
-                add(Calendar.WEEK_OF_YEAR, weekOffset)
-                set(Calendar.DAY_OF_WEEK, firstDayOfWeek)
+                timeInMillis = anchorMs
                 set(Calendar.HOUR_OF_DAY, 0)
                 set(Calendar.MINUTE, 0)
                 set(Calendar.SECOND, 0)
                 set(Calendar.MILLISECOND, 0)
+                val dow = get(Calendar.DAY_OF_WEEK)
+                val diff = (dow - weekStartDay + 7) % 7
+                add(Calendar.DAY_OF_YEAR, -diff + (weekOffset * 7))
             }
             val e = (s.clone() as Calendar).apply {
                 add(Calendar.DAY_OF_YEAR, 7)

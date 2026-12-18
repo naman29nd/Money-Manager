@@ -138,6 +138,7 @@ class SmsPopupActivity : ComponentActivity() {
     }
 
     private var activeIntentState = mutableStateOf<Intent?>(null)
+    private val pendingIntentQueue = ArrayDeque<Intent>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -271,7 +272,11 @@ class SmsPopupActivity : ComponentActivity() {
                             onSave = { ex, t, amt, accId, toId, catId, sub, fee, n, desc, tgs, photo, rep, inst, bm, ts, splitSpec ->
                                 savingInProgress = true
                                 scope.launch {
-                                    val oldTx = ex ?: fallbackEntity
+                                    val oldTx = if (txId > 0L && loadedTx == null) {
+                                        repository.getTransactionById(txId)?.transaction ?: (ex ?: fallbackEntity)
+                                    } else {
+                                        ex ?: fallbackEntity
+                                    }
                                     if (splitSpec != null && t == TransactionType.EXPENSE && splitSpec.myAmount > 0.0 && splitSpec.othersAmount > 0.0) {
                                         val myTx = oldTx.copy(
                                             type = TransactionType.EXPENSE,
@@ -379,17 +384,16 @@ class SmsPopupActivity : ComponentActivity() {
                             smsIsCard = isCardSms,
                             onLinkSuffixToAccount = { targetAccId, suffix ->
                                 scope.launch {
-                                    val acc = repository.getAccountById(targetAccId)
-                                    if (acc != null && acc.accountNumberSuffix.isNullOrBlank()) {
-                                        repository.updateAccount(acc.copy(accountNumberSuffix = suffix))
-                                    }
+                                    repository.linkAccountSuffixIfEmpty(targetAccId, suffix)
                                 }
                             },
                             onIgnoreOnce = {
                                 savingInProgress = true
                                 scope.launch {
-                                    if (effectiveDetails.transaction.id != 0L) {
-                                        repository.deleteTransaction(effectiveDetails.transaction)
+                                    val freshTx = if (txId > 0L) repository.getTransactionById(txId)?.transaction else null
+                                    val targetTx = freshTx ?: effectiveDetails.transaction
+                                    if (targetTx.id != 0L) {
+                                        repository.deleteTransaction(targetTx)
                                     }
                                     closePopupAndReturn()
                                 }
@@ -397,10 +401,12 @@ class SmsPopupActivity : ComponentActivity() {
                             onIgnoreAccountSuffix = { suffix ->
                                 savingInProgress = true
                                 scope.launch {
-                                    if (effectiveDetails.transaction.id != 0L) {
-                                        repository.deleteTransaction(effectiveDetails.transaction)
+                                    val freshDetails = if (txId > 0L) repository.getTransactionById(txId) else null
+                                    val targetTx = freshDetails?.transaction ?: effectiveDetails.transaction
+                                    if (targetTx.id != 0L) {
+                                        repository.deleteTransaction(targetTx)
                                     }
-                                    val acc = effectiveDetails.account
+                                    val acc = freshDetails?.account ?: effectiveDetails.account
                                     val accMatches = acc != null &&
                                         acc.accountNumberSuffix?.filter { it.isDigit() } == suffix.filter { it.isDigit() }
                                     if (accMatches && acc != null) {
@@ -415,8 +421,10 @@ class SmsPopupActivity : ComponentActivity() {
                             onIgnore = {
                                 savingInProgress = true
                                 scope.launch {
-                                    if (effectiveDetails.transaction.id != 0L) {
-                                        repository.deleteTransaction(effectiveDetails.transaction)
+                                    val freshTx = if (txId > 0L) repository.getTransactionById(txId)?.transaction else null
+                                    val targetTx = freshTx ?: effectiveDetails.transaction
+                                    if (targetTx.id != 0L) {
+                                        repository.deleteTransaction(targetTx)
                                     }
                                     learningEngine.markIgnored(merchant)
                                     closePopupAndReturn()
@@ -433,7 +441,11 @@ class SmsPopupActivity : ComponentActivity() {
                             onSave = { updatedNote, updatedDesc, linkSuffix ->
                                 savingInProgress = true
                                 scope.launch {
-                                    val oldTx = effectiveDetails.transaction
+                                    val oldTx = if (txId > 0L && loadedTx == null) {
+                                        repository.getTransactionById(txId)?.transaction ?: effectiveDetails.transaction
+                                    } else {
+                                        effectiveDetails.transaction
+                                    }
                                     val newTx = oldTx.copy(
                                         note = updatedNote.trim(),
                                         description = updatedDesc.trim(),
@@ -453,10 +465,7 @@ class SmsPopupActivity : ComponentActivity() {
                                         lastAmount = oldTx.amount
                                     )
                                     if (linkSuffix && !accountSuffix.isNullOrBlank()) {
-                                        val acc = repository.getAccountById(oldTx.accountId)
-                                        if (acc != null && acc.accountNumberSuffix.isNullOrBlank()) {
-                                            repository.updateAccount(acc.copy(accountNumberSuffix = accountSuffix))
-                                        }
+                                        repository.linkAccountSuffixIfEmpty(oldTx.accountId, accountSuffix)
                                     }
                                     closePopupAndReturn()
                                 }
@@ -465,8 +474,10 @@ class SmsPopupActivity : ComponentActivity() {
                             onIgnoreOnce = {
                                 savingInProgress = true
                                 scope.launch {
-                                    if (effectiveDetails.transaction.id != 0L) {
-                                        repository.deleteTransaction(effectiveDetails.transaction)
+                                    val freshTx = if (txId > 0L) repository.getTransactionById(txId)?.transaction else null
+                                    val targetTx = freshTx ?: effectiveDetails.transaction
+                                    if (targetTx.id != 0L) {
+                                        repository.deleteTransaction(targetTx)
                                     }
                                     closePopupAndReturn()
                                 }
@@ -474,8 +485,10 @@ class SmsPopupActivity : ComponentActivity() {
                             onIgnoreFuture = {
                                 savingInProgress = true
                                 scope.launch {
-                                    if (effectiveDetails.transaction.id != 0L) {
-                                        repository.deleteTransaction(effectiveDetails.transaction)
+                                    val freshTx = if (txId > 0L) repository.getTransactionById(txId)?.transaction else null
+                                    val targetTx = freshTx ?: effectiveDetails.transaction
+                                    if (targetTx.id != 0L) {
+                                        repository.deleteTransaction(targetTx)
                                     }
                                     learningEngine.markIgnored(merchant)
                                     closePopupAndReturn()
@@ -484,10 +497,12 @@ class SmsPopupActivity : ComponentActivity() {
                             onIgnoreAccountSuffix = { suffix ->
                                 savingInProgress = true
                                 scope.launch {
-                                    if (effectiveDetails.transaction.id != 0L) {
-                                        repository.deleteTransaction(effectiveDetails.transaction)
+                                    val freshDetails = if (txId > 0L) repository.getTransactionById(txId) else null
+                                    val targetTx = freshDetails?.transaction ?: effectiveDetails.transaction
+                                    if (targetTx.id != 0L) {
+                                        repository.deleteTransaction(targetTx)
                                     }
-                                    val acc = effectiveDetails.account
+                                    val acc = freshDetails?.account ?: effectiveDetails.account
                                     val accMatches = acc != null &&
                                         acc.accountNumberSuffix?.filter { it.isDigit() } == suffix.filter { it.isDigit() }
                                     if (accMatches && acc != null) {
@@ -510,11 +525,23 @@ class SmsPopupActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        val currentTxId = activeIntentState.value?.getLongExtra(EXTRA_TX_ID, -1L) ?: -1L
+        val incomingTxId = intent.getLongExtra(EXTRA_TX_ID, -2L)
+        if (currentTxId > 0L && incomingTxId != currentTxId) {
+            pendingIntentQueue.addLast(intent)
+            return
+        }
         setIntent(intent)
         activeIntentState.value = intent
     }
 
     private fun closePopupAndReturn() {
+        val next = pendingIntentQueue.removeFirstOrNull()
+        if (next != null) {
+            setIntent(next)
+            activeIntentState.value = next
+            return
+        }
         // Isolated taskAffinity="" + singleInstance ensures finishing removes only the popup task
         // and returns directly to the previous foreground app (e.g. UPI app).
         finishAndRemoveTask()

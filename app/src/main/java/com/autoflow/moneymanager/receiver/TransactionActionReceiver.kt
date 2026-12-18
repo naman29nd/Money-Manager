@@ -29,7 +29,7 @@ class TransactionActionReceiver : BroadcastReceiver() {
             NotificationEngine.ACTION_CONFIRM -> {
                 val amount = intent.getDoubleExtra(NotificationEngine.EXTRA_AMOUNT, 0.0)
                 val typeStr = intent.getStringExtra(NotificationEngine.EXTRA_TYPE) ?: TransactionType.EXPENSE.name
-                val type = TransactionType.valueOf(typeStr)
+                val type = runCatching { TransactionType.valueOf(typeStr) }.getOrDefault(TransactionType.EXPENSE)
                 val accountId = intent.getLongExtra(NotificationEngine.EXTRA_ACCOUNT_ID, 1L)
                 val categoryId = intent.getLongExtra(NotificationEngine.EXTRA_CATEGORY_ID, 1L)
                 val payee = intent.getStringExtra(NotificationEngine.EXTRA_PAYEE) ?: "Merchant"
@@ -42,6 +42,7 @@ class TransactionActionReceiver : BroadcastReceiver() {
                     try {
                         val app = context.applicationContext as MoneyManagerApp
                         val repository = app.repository
+                        val currencySymbol = app.settingsManager.settings.value.currencySymbol
 
                         val transaction = TransactionEntity(
                             type = type,
@@ -53,14 +54,23 @@ class TransactionActionReceiver : BroadcastReceiver() {
                             timestamp = timestamp,
                             smsRaw = rawSms,
                             isAutoDetected = true,
-                            isConfirmed = true
+                            isConfirmed = true,
+                            currencySymbol = currencySymbol
                         )
                         repository.saveTransaction(transaction)
+                        if (type != TransactionType.TRANSFER) {
+                            app.merchantLearningEngine.learnRule(
+                                merchant = payee,
+                                categoryId = categoryId,
+                                accountId = accountId,
+                                lastAmount = amount
+                            )
+                        }
 
                         Handler(Looper.getMainLooper()).post {
                             Toast.makeText(
                                 context,
-                                "Saved: ₹$amount at $payee",
+                                "Saved: $currencySymbol$amount at $payee",
                                 Toast.LENGTH_SHORT
                             ).show()
                         }

@@ -398,7 +398,12 @@ fun MoneyManagerRoot(
     fun triggerExcelExport() {
         scope.launch {
             viewModel.exportExcelCsv().onSuccess { uri ->
-                Toast.makeText(context, "Exported CSV to Downloads!", Toast.LENGTH_SHORT).show()
+                val msg = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                    "Exported CSV to Downloads!"
+                } else {
+                    "CSV ready to share!"
+                }
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                 val share = viewModel.buildShareIntent(uri, "text/csv", "Money Manager Export")
                 runCatching { context.startActivity(Intent.createChooser(share, "Export Excel CSV")) }
             }.onFailure { err ->
@@ -410,7 +415,12 @@ fun MoneyManagerRoot(
     fun triggerJsonBackup() {
         scope.launch {
             viewModel.exportBackupJson().onSuccess { uri ->
-                Toast.makeText(context, "Backup saved to Downloads!", Toast.LENGTH_SHORT).show()
+                val msg = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                    "Backup saved to Downloads!"
+                } else {
+                    "Backup ready to share!"
+                }
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                 val share = viewModel.buildShareIntent(uri, "application/json", "Money Manager Backup")
                 runCatching { context.startActivity(Intent.createChooser(share, "Share Backup File")) }
             }.onFailure { err ->

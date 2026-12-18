@@ -161,4 +161,45 @@ class SmsParserTest {
 
         assertNull(parsed)
     }
+
+    @Test
+    fun testDebitSmsWithSecurityFooterIsParsed() {
+        val sms = "INR 650.00 debited from HDFC Bank A/c XX1234 at ZOMATO on 18-Dec-26. Never share OTP or PIN with anyone."
+        val parsed = SmsParser.parse(sms, "VK-HDFCBK")
+
+        assertNotNull("Real debit SMS with safety footer must not be dropped", parsed)
+        assertEquals(650.0, parsed!!.amount, 0.001)
+        assertEquals(TransactionType.EXPENSE, parsed.type)
+        assertEquals("Zomato", parsed.merchant)
+    }
+
+    @Test
+    fun testSpendSmsWithEmiFooterIsParsed() {
+        val sms = "Spent Rs. 2,500.00 on ICICI Credit Card XX4001 at AMAZON. Convert to EMI starting Rs. 220/month."
+        val parsed = SmsParser.parse(sms, "VM-ICICIB")
+
+        assertNotNull("Spend alert with EMI footer must still be parsed", parsed)
+        assertEquals(2500.0, parsed!!.amount, 0.001)
+        assertEquals(TransactionType.EXPENSE, parsed.type)
+    }
+
+    @Test
+    fun testMerchantDoesNotCaptureCurrencyOrAccountPlaceholder() {
+        val atmSms = "Your A/c XX1234 is debited for Rs 2,000.00 on 24-Oct-26 by ATM WDL. Avail Bal: Rs 8,000.00"
+        val atmParsed = SmsParser.parse(atmSms, "HDFCBK")!!
+        assertFalse("Merchant must not be 'Rs 2'", atmParsed.merchant.startsWith("Rs ", ignoreCase = true))
+
+        val refundSms = "INR 1,200.00 refunded to your Account XX1234 for cancelled order on 24-Oct-26"
+        val refundParsed = SmsParser.parse(refundSms, "HDFCBK")!!
+        assertFalse("Merchant must not be 'Your Account ...'", refundParsed.merchant.contains("Your Account", ignoreCase = true))
+    }
+
+    @Test
+    fun testAmountPrefersCurrencyOverBareNumbers() {
+        val sms = "Your Card 4567 was used for 2nd time today. Spent INR 799.00 at SWIGGY."
+        val parsed = SmsParser.parse(sms, "HDFCBK")
+
+        assertNotNull(parsed)
+        assertEquals(799.0, parsed!!.amount, 0.001)
+    }
 }

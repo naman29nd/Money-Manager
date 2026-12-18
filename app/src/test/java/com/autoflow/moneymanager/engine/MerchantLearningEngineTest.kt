@@ -98,6 +98,17 @@ class MerchantLearningEngineTest {
         assertEquals("Groceries", learned.subcategoryName)
         assertEquals(420.0, learned.lastAmount!!, 0.001)
     }
+
+    @Test
+    fun testShortMerchantDoesNotFalseMatchLongerRule() = runBlocking {
+        val fakeDao = FakeMerchantRuleDao()
+        fakeDao.insertOrUpdate(MerchantRuleEntity(id = 1, merchantPattern = "shriram finance", categoryId = 10, hitCount = 5))
+        fakeDao.insertOrUpdate(MerchantRuleEntity(id = 2, merchantPattern = "steamboat cafe", categoryId = 12, hitCount = 4))
+        val engine = MerchantLearningEngine(fakeDao)
+
+        assertNull("Short 'ram' must not match 'shriram finance'", engine.findMatchingRule("Ram"))
+        assertNull("Short 'tea' must not match 'steamboat cafe'", engine.findMatchingRule("Tea"))
+    }
 }
 
 class FakeMerchantRuleDao : MerchantRuleDao {

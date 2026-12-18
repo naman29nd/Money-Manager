@@ -38,6 +38,9 @@ interface AccountDao {
     @Query("UPDATE accounts SET isDefault = 0")
     suspend fun clearDefault()
 
+    @Query("UPDATE accounts SET accountNumberSuffix = :suffix WHERE id = :accountId AND (accountNumberSuffix IS NULL OR accountNumberSuffix = '')")
+    suspend fun linkSuffixIfEmpty(accountId: Long, suffix: String)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(account: AccountEntity): Long
 

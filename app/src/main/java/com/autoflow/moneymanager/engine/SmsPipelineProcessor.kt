@@ -61,7 +61,14 @@ object SmsPipelineProcessor {
         val repo = app?.repository ?: MoneyRepository(MoneyManagerDatabase.getDatabase(context.applicationContext))
         val learningEngine = app?.merchantLearningEngine ?: MerchantLearningEngine.getInstance(context.applicationContext)
 
-        if (repo.isDuplicateAutoTransaction(parsed.amount, parsed.type, parsed.timestamp)) {
+        if (repo.isDuplicateAutoTransaction(
+                amount = parsed.amount,
+                type = parsed.type,
+                timestamp = parsed.timestamp,
+                merchant = parsed.merchant,
+                rawSms = smsBody
+            )
+        ) {
             return@withContext
         }
 
@@ -76,13 +83,17 @@ object SmsPipelineProcessor {
             return@withContext
         }
 
-        val categories = repo.getAllCategoriesList()
+        var categories = repo.getAllCategoriesList()
+        if (categories.isEmpty()) {
+            repo.ensureSeededData()
+            categories = repo.getAllCategoriesList()
+        }
 
         if (matchedRule != null) {
             // Case C: Repeat merchant -> auto-save immediately with blank description
-            val category = categories.firstOrNull { it.id == matchedRule.categoryId && it.type == parsed.type }
-                ?: categories.firstOrNull { it.id == matchedRule.categoryId }
-                ?: pickFallbackCategory(categories, parsed.type)
+            val typeMatchedCategory = categories.firstOrNull { it.id == matchedRule.categoryId && it.type == parsed.type }
+            val category = typeMatchedCategory ?: pickFallbackCategory(categories, parsed.type)
+                ?: return@withContext
 
             val preferredAccount = if (resolution.matchedExplicitly) {
                 resolution.account
@@ -90,13 +101,18 @@ object SmsPipelineProcessor {
                 matchedRule.defaultAccountId?.let { repo.getAccountById(it) } ?: resolution.account
             }
 
-            val autoNote = matchedRule.defaultNote.ifBlank { parsed.merchant }
+            val autoNote = if (typeMatchedCategory != null) {
+                matchedRule.defaultNote.ifBlank { parsed.merchant }
+            } else {
+                parsed.merchant
+            }
+            val autoSubcat = if (typeMatchedCategory != null) matchedRule.subcategoryName else null
             val autoTx = TransactionEntity(
                 type = parsed.type,
                 amount = parsed.amount,
                 accountId = preferredAccount.id,
                 categoryId = category.id,
-                subcategoryName = matchedRule.subcategoryName,
+                subcategoryName = autoSubcat,
                 payee = parsed.merchant,
                 note = autoNote,
                 description = "",
@@ -104,23 +120,26 @@ object SmsPipelineProcessor {
                 smsRaw = smsBody,
                 smsSender = sender,
                 isAutoDetected = true,
-                isConfirmed = true,
+                isConfirmed = typeMatchedCategory != null,
                 currencySymbol = settings.currencySymbol
             )
             val savedId = repo.saveTransaction(autoTx)
-            learningEngine.learnRule(
-                merchant = parsed.merchant,
-                categoryId = category.id,
-                accountId = preferredAccount.id,
-                defaultNote = autoNote,
-                subcategoryName = matchedRule.subcategoryName,
-                lastAmount = parsed.amount
-            )
+            // Only reinforce the merchant rule when transaction type matches the rule's category type
+            if (typeMatchedCategory != null) {
+                learningEngine.learnRule(
+                    merchant = parsed.merchant,
+                    categoryId = category.id,
+                    accountId = preferredAccount.id,
+                    defaultNote = autoNote,
+                    subcategoryName = autoSubcat,
+                    lastAmount = parsed.amount
+                )
+            }
 
             launchPopupOrNotification(
                 context = context,
                 txId = savedId,
-                isKnownRepeat = true,
+                isKnownRepeat = typeMatchedCategory != null,
                 parsed = parsed,
                 account = preferredAccount,
                 category = category,
@@ -130,7 +149,7 @@ object SmsPipelineProcessor {
             )
         } else {
             // Case B: Brand-new merchant -> launch full entry popup
-            val fallbackCat = pickFallbackCategory(categories, parsed.type)
+            val fallbackCat = pickFallbackCategory(categories, parsed.type) ?: return@withContext
             val pendingTx = TransactionEntity(
                 type = parsed.type,
                 amount = parsed.amount,
@@ -252,11 +271,11 @@ object SmsPipelineProcessor {
         return AccountResolution(bankDefault, matchedExplicitly = false)
     }
 
-    private fun pickFallbackCategory(categories: List<CategoryEntity>, type: TransactionType): CategoryEntity {
+    private fun pickFallbackCategory(categories: List<CategoryEntity>, type: TransactionType): CategoryEntity? {
         val ofType = categories.filter { it.type == type && it.parentId == null }
         return ofType.firstOrNull { it.name.equals("Other", ignoreCase = true) }
             ?: ofType.firstOrNull()
-            ?: categories.first()
+            ?: categories.firstOrNull()
     }
 
     private fun launchPopupOrNotification(

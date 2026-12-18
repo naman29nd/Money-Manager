@@ -145,7 +145,16 @@ fun AccountsScreen(
     val displayedGroups = remember(allAccounts, groupSummaries, showHidden) {
         if (!showHidden) groupSummaries
         else {
+            val groupOrder = listOf(
+                "Cash", "Accounts", "Card", "Debit Card", "Savings",
+                "Top-Up/Prepaid", "Investments", "Overdrafts", "Loan", "Insurance", "Others"
+            )
             allAccounts.groupBy { it.groupName.ifBlank { it.type.defaultGroupName } }
+                .entries
+                .sortedWith(compareBy { entry ->
+                    val idx = groupOrder.indexOf(entry.key)
+                    if (idx >= 0) idx else 999
+                })
                 .map { (gName, accs) ->
                     AccountGroupSummary(
                         groupName = gName,
@@ -700,6 +709,7 @@ fun AccountEditorDialog(
     var paymentDay by remember { mutableStateOf((account.paymentDay ?: 10).toString()) }
     var showGroupMenu by remember { mutableStateOf(false) }
     var showDiffPrompt by remember { mutableStateOf<AccountEntity?>(null) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -725,7 +735,7 @@ fun AccountEditorDialog(
                         modifier = Modifier.weight(1f)
                     )
                     if (!isNew) {
-                        IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
+                        IconButton(onClick = { showDeleteConfirm = true }, modifier = Modifier.size(32.dp)) {
                             Icon(Icons.Outlined.Delete, contentDescription = "Delete Account", tint = colors.expenseColor, modifier = Modifier.size(19.dp))
                         }
                     }
@@ -771,15 +781,48 @@ fun AccountEditorDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(modifier = Modifier.height(8.dp))
-                OutlinedTextField(
-                    value = amountText,
-                    onValueChange = { amountText = it },
-                    label = { Text("Amount (${settings.currencySymbol})") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    visualTransformation = CommaAmountVisualTransformation(settings.currencyIso),
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val isNegative = amountText.startsWith("-")
+                    Box(
+                        modifier = Modifier
+                            .size(width = 44.dp, height = 52.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .border(
+                                width = 1.dp,
+                                color = if (isNegative) colors.expenseColor else colors.borderMain,
+                                shape = RoundedCornerShape(6.dp)
+                            )
+                            .background(if (isNegative) colors.expenseColor.copy(alpha = 0.1f) else colors.canvasBg)
+                            .clickable {
+                                amountText = when {
+                                    amountText.startsWith("-") -> amountText.removePrefix("-")
+                                    amountText.isBlank() -> "-"
+                                    else -> "-$amountText"
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (isNegative) "−" else "+",
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isNegative) colors.expenseColor else colors.incomeColor
+                        )
+                    }
+                    OutlinedTextField(
+                        value = amountText,
+                        onValueChange = { amountText = it },
+                        label = { Text("Amount (${settings.currencySymbol})") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        visualTransformation = CommaAmountVisualTransformation(settings.currencyIso),
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
                 Spacer(modifier = Modifier.height(8.dp))
                 OutlinedTextField(
                     value = suffix,
@@ -887,6 +930,32 @@ fun AccountEditorDialog(
                 }
             }
         }
+    }
+
+    if (showDeleteConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirm = false },
+            title = { Text("Delete Account?", fontSize = 16.sp) },
+            text = {
+                Text(
+                    "Delete \"${account.name}\" and all transactions linked to it? Transfers involving other accounts will have their balances reversed automatically.",
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDeleteConfirm = false
+                    onDelete()
+                }) {
+                    Text("Delete", color = colors.expenseColor, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirm = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 
     showDiffPrompt?.let { pendingAcc ->

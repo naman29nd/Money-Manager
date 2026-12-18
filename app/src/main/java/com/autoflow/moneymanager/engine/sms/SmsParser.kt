@@ -6,12 +6,27 @@ import java.util.regex.Pattern
 object SmsParser {
 
     private val OTP_PATTERN = Pattern.compile(
-        "\\b(otp|one[-\\s]?time[-\\s]?password|verification code|secret code|do not share|never share|valid for)\\b",
+        "\\b(is your otp|otp is|otp for|one[-\\s]?time[-\\s]?password|verification code|secret code|valid for\\s+\\d+)\\b",
         Pattern.CASE_INSENSITIVE
     )
 
-    private val PROMO_SPAM_PATTERN = Pattern.compile(
-        "\\b(pre-?approved|eligible for|apply now|use coupon|cashback up to|loan of|credit limit increased|emi starting|click here to avail|congratulations!?)\\b",
+    private val SECURITY_FOOTER_PATTERN = Regex(
+        "(?:do not|never)\\s+share\\b[^.]*\\.?$",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val STRICT_PROMO_PATTERN = Pattern.compile(
+        "\\b(pre-?approved|eligible for|apply now|use coupon|loan of|credit limit increased|click here to avail|congratulations!?)\\b",
+        Pattern.CASE_INSENSITIVE
+    )
+
+    private val SOFT_PROMO_PATTERN = Pattern.compile(
+        "\\b(cashback up to|emi starting)\\b",
+        Pattern.CASE_INSENSITIVE
+    )
+
+    private val COMPLETED_TX_WITH_CURRENCY_PATTERN = Pattern.compile(
+        "\\b(debited|credited|spent|paid|withdrawn|sent|received|refunded)\\b.*(?:Rs\\.?|INR|₹)\\s*[0-9,]+|(?:Rs\\.?|INR|₹)\\s*[0-9,]+.*\\b(debited|credited|spent|paid|withdrawn|sent|received|refunded)\\b",
         Pattern.CASE_INSENSITIVE
     )
 
@@ -25,21 +40,26 @@ object SmsParser {
         Pattern.CASE_INSENSITIVE
     )
 
-    // Match amount patterns like "Rs. 450.00", "INR 1,234.50", "₹500", "Rs 200", "debited by 320.0"
+    // Match amount patterns: prioritize explicit currency symbols (Rs., INR, ₹) before bare numbers
     private val AMOUNT_PATTERNS = listOf(
-        // e.g., "debited with INR 2,500.00", "used for INR 1,299.00", "debited by 320.0", "credited for Rs. 75,000"
-        Pattern.compile(
-            "(?:debited|debit|credited|credit|spent|paid|used|withdrawn|sent|received|refunded|refund|deposit|transferred|transfer|towards|for)\\s+(?:for|with|of|by)?\\s*(?:Rs\\.?|INR|₹)?\\s*([0-9,]+(?:\\.[0-9]{1,2})?)",
-            Pattern.CASE_INSENSITIVE
-        ),
         // e.g., "Rs. 450.00 debited" or "INR 899 spent" or "₹1,200.00 paid"
         Pattern.compile(
             "(?:Rs\\.?|INR|₹)\\s*([0-9,]+(?:\\.[0-9]{1,2})?)\\s*(?:debited|credited|spent|paid|used|withdrawn|sent|received|refunded|transferred)",
             Pattern.CASE_INSENSITIVE
         ),
+        // e.g., "debited with INR 2,500.00", "used for INR 1,299.00", "credited for Rs. 75,000"
+        Pattern.compile(
+            "(?:debited|debit|credited|credit|spent|paid|used|withdrawn|sent|received|refunded|refund|deposit|transferred|transfer|towards|for)\\s+(?:for|with|of|by)?\\s*(?:Rs\\.?|INR|₹)\\s*([0-9,]+(?:\\.[0-9]{1,2})?)",
+            Pattern.CASE_INSENSITIVE
+        ),
         // e.g., "Alert: INR 899.00 spent" or standalone currency amount
         Pattern.compile(
             "(?:Rs\\.?|INR|₹)\\s*([0-9,]+(?:\\.[0-9]{1,2})?)",
+            Pattern.CASE_INSENSITIVE
+        ),
+        // Fallback for bare decimal/amount after clear verb (e.g. "debited by 320.0", avoiding ordinals like "2nd" or 4+ digit ints)
+        Pattern.compile(
+            "(?:debited|credited|spent|paid|withdrawn)\\s+(?:by|of|with)\\s+([0-9,]+\\.[0-9]{1,2}|[0-9]{1,6}(?:,[0-9]{2,3})+)(?!(?:st|nd|rd|th)\\b)",
             Pattern.CASE_INSENSITIVE
         )
     )
@@ -95,7 +115,7 @@ object SmsParser {
         ),
         // e.g. "trf to Rahul Sharma Refno" / "transfer to Swiggy" / "to VPA naturalicecream@okhdfcbank"
         Pattern.compile(
-            "\\b(?:trf\\s+to|transfer\\s+to|paid\\s+to|to)\\s+(?:vpa\\s+)?([A-Za-z0-9&'._@\\s-]+?)(?:\\s+(?:on|via|using|avl|avail|bal|ref|refno|upi|rs\\.?|inr|₹|\\.|,)|$)",
+            "\\b(?:trf\\s+to|transfer\\s+to|paid\\s+to|to)\\s+(?:vpa\\s+)?(?!(?:your\\s+)?(?:a\\/c|acct|account|card)\\b)([A-Za-z0-9&'._@\\s-]+?)(?:\\s+(?:on|via|using|avl|avail|bal|ref|refno|upi|rs\\.?|inr|₹|\\.|,)|$)",
             Pattern.CASE_INSENSITIVE
         ),
         // e.g. "refund of Rs 499.00 from Amazon Pay has been credited"
@@ -108,9 +128,9 @@ object SmsParser {
             "\\binfo:\\s*([A-Za-z0-9&'._*\\s-]+?)(?:\\s+(?:on|via|avl|avail|bal|ref|\\.|,)|$)",
             Pattern.CASE_INSENSITIVE
         ),
-        // e.g. "for Swiggy Instamart on 24-10"
+        // e.g. "for Swiggy Instamart on 24-10" (skip "for Rs 2,000.00" / "for INR 500")
         Pattern.compile(
-            "\\bfor\\s+([A-Za-z0-9&'._\\s-]+?)(?:\\s+(?:on|via|using|avl|avail|bal|ref|rs\\.?|inr|₹|\\.|,)|$)",
+            "\\bfor\\s+(?!(?:rs\\.?|inr|₹)\\b)([A-Za-z0-9&'._\\s-]+?)(?:\\s+(?:on|via|using|avl|avail|bal|ref|rs\\.?|inr|₹|\\.|,)|$)",
             Pattern.CASE_INSENSITIVE
         ),
         // e.g. "towards Reliance Fresh on 24-Oct"
@@ -165,13 +185,19 @@ object SmsParser {
     }
 
     private fun isOtpOrNonFinancial(text: String): Boolean {
-        if (OTP_PATTERN.matcher(text).find()) {
+        val withoutSafetyFooter = text.replace(SECURITY_FOOTER_PATTERN, "").trim()
+        if (OTP_PATTERN.matcher(withoutSafetyFooter).find()) {
             return true
         }
-        if (PROMO_SPAM_PATTERN.matcher(text).find()) {
+        if (STRICT_PROMO_PATTERN.matcher(withoutSafetyFooter).find()) {
             return true
         }
-        return !FINANCIAL_INDICATOR_PATTERN.matcher(text).find()
+        if (SOFT_PROMO_PATTERN.matcher(withoutSafetyFooter).find() &&
+            !COMPLETED_TX_WITH_CURRENCY_PATTERN.matcher(withoutSafetyFooter).find()
+        ) {
+            return true
+        }
+        return !FINANCIAL_INDICATOR_PATTERN.matcher(withoutSafetyFooter).find()
     }
 
     private fun determineTransactionType(text: String): TransactionType? {

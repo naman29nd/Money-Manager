@@ -108,4 +108,19 @@ interface TransactionDao {
 
     @Query("UPDATE transactions SET categoryId = :toCategoryId, subcategoryName = NULL WHERE categoryId = :fromCategoryId")
     suspend fun reassignCategory(fromCategoryId: Long, toCategoryId: Long)
+
+    @Query("SELECT * FROM transactions WHERE isAutoDetected = 1 AND type = :type AND amount BETWEEN :minAmt AND :maxAmt AND timestamp BETWEEN :sinceMs AND :untilMs")
+    suspend fun findRecentAutoTransactions(
+        type: com.autoflow.moneymanager.data.local.entity.TransactionType,
+        minAmt: Double,
+        maxAmt: Double,
+        sinceMs: Long,
+        untilMs: Long
+    ): List<TransactionEntity>
+
+    @Query("SELECT * FROM transactions WHERE accountId = :accountId OR toAccountId = :accountId")
+    suspend fun getTransactionsForAccount(accountId: Long): List<TransactionEntity>
+
+    @Query("SELECT * FROM transactions WHERE isConfirmed = 1 AND repeatType != 'NONE'")
+    suspend fun getRepeatingTransactions(): List<TransactionEntity>
 }

@@ -142,13 +142,17 @@ object AppUpdater {
 
         fun readValue(): Any? {
             skipWs()
-            if (pos >= src.length) return null
+            if (pos >= src.length) throw IllegalArgumentException("Unexpected end of JSON")
             return when (src[pos]) {
                 '{' -> readObject()
                 '[' -> readArray()
                 '"' -> readString()
                 't', 'f' -> readBoolean()
-                'n' -> { pos += 4; null }
+                'n' -> {
+                    if (!src.startsWith("null", pos)) throw IllegalArgumentException("Invalid token at $pos")
+                    pos += 4
+                    null
+                }
                 else -> readNumber()
             }
         }
@@ -156,15 +160,22 @@ object AppUpdater {
         private fun readObject(): Map<String, Any?> {
             val map = linkedMapOf<String, Any?>()
             pos++ // skip '{'
-            while (pos < src.length) {
+            while (true) {
                 skipWs()
-                if (pos < src.length && src[pos] == '}') { pos++; break }
+                if (pos >= src.length) throw IllegalArgumentException("Unterminated JSON object")
+                if (src[pos] == '}') { pos++; break }
                 val key = readString()
                 skipWs()
-                if (pos < src.length && src[pos] == ':') pos++
+                if (pos >= src.length || src[pos] != ':') throw IllegalArgumentException("Expected ':' at $pos")
+                pos++
                 map[key] = readValue()
                 skipWs()
-                if (pos < src.length && src[pos] == ',') pos++
+                when {
+                    pos >= src.length -> throw IllegalArgumentException("Unterminated JSON object")
+                    src[pos] == ',' -> pos++
+                    src[pos] == '}' -> { pos++; break }
+                    else -> throw IllegalArgumentException("Expected ',' or '}' at $pos")
+                }
             }
             return map
         }
@@ -172,18 +183,24 @@ object AppUpdater {
         private fun readArray(): List<Any?> {
             val list = mutableListOf<Any?>()
             pos++ // skip '['
-            while (pos < src.length) {
+            while (true) {
                 skipWs()
-                if (pos < src.length && src[pos] == ']') { pos++; break }
+                if (pos >= src.length) throw IllegalArgumentException("Unterminated JSON array")
+                if (src[pos] == ']') { pos++; break }
                 list.add(readValue())
                 skipWs()
-                if (pos < src.length && src[pos] == ',') pos++
+                when {
+                    pos >= src.length -> throw IllegalArgumentException("Unterminated JSON array")
+                    src[pos] == ',' -> pos++
+                    src[pos] == ']' -> { pos++; break }
+                    else -> throw IllegalArgumentException("Expected ',' or ']' at $pos")
+                }
             }
             return list
         }
 
         private fun readString(): String {
-            if (pos >= src.length || src[pos] != '"') return ""
+            if (pos >= src.length || src[pos] != '"') throw IllegalArgumentException("Expected '\"' at $pos")
             pos++ // skip '"'
             val sb = StringBuilder()
             while (pos < src.length) {
@@ -205,22 +222,24 @@ object AppUpdater {
                     else -> sb.append(c)
                 }
             }
-            return sb.toString()
+            throw IllegalArgumentException("Unterminated JSON string")
         }
 
         private fun readBoolean(): Boolean {
-            return if (src.startsWith("true", pos)) {
-                pos += 4; true
-            } else {
-                pos += 5; false
+            return when {
+                src.startsWith("true", pos) -> { pos += 4; true }
+                src.startsWith("false", pos) -> { pos += 5; false }
+                else -> throw IllegalArgumentException("Invalid boolean at $pos")
             }
         }
 
         private fun readNumber(): Number {
             val start = pos
             while (pos < src.length && (src[pos].isDigit() || src[pos] in "-+.eE")) pos++
+            if (pos == start) throw IllegalArgumentException("Unexpected character '${src[pos]}' at $pos")
             val token = src.substring(start, pos)
-            return token.toLongOrNull() ?: token.toDoubleOrNull() ?: 0L
+            return token.toLongOrNull() ?: token.toDoubleOrNull()
+                ?: throw IllegalArgumentException("Invalid number '$token' at $start")
         }
 
         private fun skipWs() {

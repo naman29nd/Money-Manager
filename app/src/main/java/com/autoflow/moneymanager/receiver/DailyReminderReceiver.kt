@@ -14,6 +14,7 @@ import com.autoflow.moneymanager.MoneyManagerApp
 import com.autoflow.moneymanager.data.local.MoneyManagerDatabase
 import com.autoflow.moneymanager.data.repository.MoneyRepository
 import com.autoflow.moneymanager.engine.DailyReminderScheduler
+import com.autoflow.moneymanager.engine.RepeatTransactionProcessor
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -37,6 +38,7 @@ class DailyReminderReceiver : BroadcastReceiver() {
                     try {
                         val app = context.applicationContext as? MoneyManagerApp
                         val repo = app?.repository ?: MoneyRepository(MoneyManagerDatabase.getDatabase(context.applicationContext))
+                        runCatching { RepeatTransactionProcessor.processDueRepeats(context.applicationContext) }
                         val pendingCount = repo.getPendingTransactionsCount()
                         if (pendingCount > 0) {
                             showReminderNotification(

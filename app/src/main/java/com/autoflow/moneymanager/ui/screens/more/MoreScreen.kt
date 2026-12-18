@@ -94,6 +94,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -1250,14 +1251,21 @@ private fun PasscodeSetupDialog(
                     value = pin,
                     onValueChange = { if (it.length <= 4 && it.all(Char::isDigit)) pin = it },
                     label = { Text("4-digit PIN") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                    visualTransformation = PasswordVisualTransformation(),
                     singleLine = true
                 )
+                if (pin.isNotEmpty() && pin.length < 4) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text("Enter exactly 4 digits.", fontSize = 12.sp, color = colors.expenseColor)
+                }
             }
         },
         confirmButton = {
-            TextButton(onClick = {
-                if (pin.length == 4) onSavePin(pin)
-            }) { Text("Enable", color = colors.accent) }
+            TextButton(
+                onClick = { if (pin.length == 4) onSavePin(pin) },
+                enabled = pin.length == 4
+            ) { Text("Enable", color = if (pin.length == 4) colors.accent else colors.textLight) }
         },
         dismissButton = {
             Row {

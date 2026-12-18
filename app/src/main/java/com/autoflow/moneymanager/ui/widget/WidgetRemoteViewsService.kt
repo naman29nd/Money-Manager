@@ -53,7 +53,9 @@ private class AccountsRemoteFactory(
     private var settings = AppSettings()
     private var palette = MoneyWidgetUpdater.resolvePalette(config, settings)
 
-    override fun onCreate() = onDataSetChanged()
+    override fun onCreate() {
+        // Android invokes onDataSetChanged() on a background binder thread immediately after onCreate().
+    }
 
     override fun onDataSetChanged() {
         val app = context.applicationContext as? MoneyManagerApp
@@ -117,7 +119,9 @@ private class RecentTransactionsRemoteFactory(
     private var palette = MoneyWidgetUpdater.resolvePalette(config, settings)
     private val dateFmt = SimpleDateFormat("dd/MM", Locale.ENGLISH)
 
-    override fun onCreate() = onDataSetChanged()
+    override fun onCreate() {
+        // Android invokes onDataSetChanged() on a background binder thread immediately after onCreate().
+    }
 
     override fun onDataSetChanged() {
         val app = context.applicationContext as? MoneyManagerApp

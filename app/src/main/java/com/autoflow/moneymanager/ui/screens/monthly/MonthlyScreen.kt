@@ -62,8 +62,10 @@ fun MonthlyScreen(
         return
     }
 
-    val currentMonthIdx = Calendar.getInstance().get(Calendar.MONTH)
-    var expandedMonthIdx by remember { mutableStateOf<Int?>(currentMonthIdx) }
+    val todayCal = Calendar.getInstance()
+    val currentYear = todayCal.get(Calendar.YEAR)
+    val currentMonthIdx = todayCal.get(Calendar.MONTH)
+    var expandedMonthKey by remember { mutableStateOf<String?>("${currentYear}_${currentMonthIdx}") }
 
     LazyColumn(
         modifier = modifier
@@ -73,8 +75,9 @@ fun MonthlyScreen(
     ) {
         items(months, key = { "${it.year}_${it.monthIndex}" }) { monthRow ->
             if (monthRow.income == 0.0 && monthRow.expense == 0.0) return@items
-            val isExpanded = expandedMonthIdx == monthRow.monthIndex
-            val isCurrent = monthRow.monthIndex == currentMonthIdx
+            val rowKey = "${monthRow.year}_${monthRow.monthIndex}"
+            val isExpanded = expandedMonthKey == rowKey
+            val isCurrent = monthRow.year == currentYear && monthRow.monthIndex == currentMonthIdx
 
             Column(
                 modifier = Modifier
@@ -86,7 +89,7 @@ fun MonthlyScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable {
-                            expandedMonthIdx = if (isExpanded) null else monthRow.monthIndex
+                            expandedMonthKey = if (isExpanded) null else rowKey
                         }
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically

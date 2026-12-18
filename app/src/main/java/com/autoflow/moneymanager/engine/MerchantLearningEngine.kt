@@ -33,14 +33,14 @@ class MerchantLearningEngine(
      * Used as an auxiliary prediction when an exact user-learned rule doesn't exist yet.
      */
     private val HEURISTIC_KEYWORDS = mapOf(
-        listOf("swiggy", "zomato", "mcdonald", "burger", "starbucks", "cafe", "coffee", "pizza", "domino", "kfc", "restaurant", "dhaba", "bar", "pub", "baker", "baskin") to "Food & Dining",
-        listOf("blinkit", "zepto", "instamart", "dmart", "bigbasket", "grofers", "supermarket", "grocery", "spencer", "nature basket") to "Groceries",
-        listOf("uber", "ola", "metro", "irctc", "railway", "rapido", "petrol", "diesel", "fuel", "hpcl", "bpcl", "iocl", "shell", "fastag", "toll") to "Transportation",
-        listOf("amazon", "flipkart", "myntra", "ajio", "zara", "h&m", "nykaa", "tata cliq", "meesho", "decathlon", "croma", "reliance digital", "ikea") to "Shopping",
-        listOf("bescom", "airtel", "jio", "vi", "vodafone", "tatasky", "electricity", "broadband", "wifi", "cylinder", "gas", "water", "recharge", "billdesk") to "Bills & Utilities",
-        listOf("netflix", "spotify", "prime", "hotstar", "bookmyshow", "pvr", "inox", "youtube", "cinema", "theatre", "movie", "apple music") to "Entertainment",
-        listOf("apollo", "1mg", "pharmeasy", "medplus", "practo", "hospital", "clinic", "pharmacy", "diagnostic", "doctor", "dentist") to "Health & Medical",
-        listOf("nobroker", "rent", "society", "maintenance", "landlord") to "Housing & Rent",
+        listOf("swiggy", "zomato", "mcdonald", "burger", "starbucks", "cafe", "coffee", "pizza", "domino", "kfc", "restaurant", "dhaba", "bar", "pub", "baker", "baskin") to "Food",
+        listOf("blinkit", "zepto", "instamart", "dmart", "bigbasket", "grofers", "supermarket", "grocery", "spencer", "nature basket") to "Household",
+        listOf("uber", "ola", "metro", "irctc", "railway", "rapido", "petrol", "diesel", "fuel", "hpcl", "bpcl", "iocl", "shell", "fastag", "toll") to "Transport",
+        listOf("amazon", "flipkart", "myntra", "ajio", "zara", "h&m", "nykaa", "tata cliq", "meesho", "decathlon", "croma", "reliance digital", "ikea") to "Other",
+        listOf("bescom", "airtel", "jio", "vi", "vodafone", "tatasky", "electricity", "broadband", "wifi", "cylinder", "gas", "water", "recharge", "billdesk") to "Household",
+        listOf("netflix", "spotify", "prime", "hotstar", "bookmyshow", "pvr", "inox", "youtube", "cinema", "theatre", "movie", "apple music") to "Culture",
+        listOf("apollo", "1mg", "pharmeasy", "medplus", "practo", "hospital", "clinic", "pharmacy", "diagnostic", "doctor", "dentist") to "Health",
+        listOf("nobroker", "rent", "society", "maintenance", "landlord") to "Household",
         listOf("salary", "payroll", "dividend", "interest", "cashback", "refund", "stipend") to "Salary"
     )
 
@@ -59,21 +59,26 @@ class MerchantLearningEngine(
         // 1. Exact match on normalized pattern
         var match = rules.firstOrNull { it.merchantPattern.equals(normalized, ignoreCase = true) }
 
-        // 2. Substring match: merchant contains rule pattern or vice versa
-        if (match == null) {
-            match = rules.firstOrNull { rule ->
-                val pat = rule.merchantPattern.lowercase()
-                normalized.contains(pat) || pat.contains(normalized)
-            }
+        // 2. Word-boundary substring match (preferring longest pattern to avoid false hits from short names)
+        fun matchesWithBoundaries(candidate: String, pattern: String): Boolean {
+            if (pattern.length < 3) return false
+            val forward = Regex("\\b${Regex.escape(pattern)}\\b").containsMatchIn(candidate)
+            val reverse = candidate.length >= 4 && Regex("\\b${Regex.escape(candidate)}\\b").containsMatchIn(pattern)
+            return forward || reverse
         }
 
-        // 3. VPA handle prefix match (e.g. "baskin_robbins@okhdfcbank" -> "baskin_robbins")
+        if (match == null) {
+            match = rules
+                .filter { matchesWithBoundaries(normalized, it.merchantPattern.lowercase()) }
+                .maxByOrNull { it.merchantPattern.length }
+        }
+
+        // 3. VPA handle prefix match (e.g. "baskin_robbins@okhdfcbank" -> "baskin robbins")
         if (match == null && merchant.contains("@")) {
             val handlePrefix = normalizeMerchant(merchant.substringBefore("@"))
-            match = rules.firstOrNull { rule ->
-                val pat = rule.merchantPattern.lowercase()
-                handlePrefix.contains(pat) || pat.contains(handlePrefix)
-            }
+            match = rules
+                .filter { matchesWithBoundaries(handlePrefix, it.merchantPattern.lowercase()) }
+                .maxByOrNull { it.merchantPattern.length }
         }
 
         // Increment hit count if matched
@@ -197,7 +202,7 @@ class MerchantLearningEngine(
             }
         }
 
-        val fallbackName = if (type == TransactionType.INCOME) "Other Income" else "Other Expense"
+        val fallbackName = "Other"
         repository?.findCategoryByName(fallbackName) ?: categoryDao?.findCategoryByName(fallbackName)
     }
 
