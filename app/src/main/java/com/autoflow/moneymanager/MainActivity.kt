@@ -583,6 +583,8 @@ fun MoneyManagerRoot(
                                                     type = TransactionType.EXPENSE,
                                                     timestamp = MainViewModel.combineDateWithCurrentTime(group.dayTimestamp)
                                                 )
+                                            } else {
+                                                viewModel.toggleDateMultiSelect(group.transactions.map { it.transaction.id })
                                             }
                                         },
                                         onDateHeaderLongClick = { group ->

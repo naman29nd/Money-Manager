@@ -27,8 +27,8 @@ object AmountFormatter {
         formatPlainAmount(amount, settings.decimalPlaces, settings.currencyIso)
 
     fun formatMoney(amount: Double, settings: AppSettings): String {
-        val sign = if (amount < 0) "-" else ""
         val plain = formatPlainAmount(abs(amount), settings.decimalPlaces, settings.currencyIso)
+        val sign = if (amount < 0.0 && plain.any { it in '1'..'9' }) "-" else ""
         val sym = settings.currencySymbol
         return when {
             sym.isBlank() -> "$sign$plain"

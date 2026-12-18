@@ -19,6 +19,14 @@ object RepeatTransactionProcessor {
     private const val KEY_PREFIX = "last_repeat_ts_"
     private const val MAX_OCCURRENCES_PER_PASS = 60
 
+    fun clearState(context: Context) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .clear()
+            .apply()
+    }
+
     suspend fun processDueRepeats(context: Context, nowMs: Long = System.currentTimeMillis()) = withContext(Dispatchers.IO) {
         val app = context.applicationContext as? MoneyManagerApp
         val repo = app?.repository ?: MoneyRepository(MoneyManagerDatabase.getDatabase(context.applicationContext))
@@ -54,6 +62,9 @@ object RepeatTransactionProcessor {
                         timestamp = occMs,
                         repeatType = "NONE",
                         installmentMonths = 1,
+                        smsRaw = null,
+                        smsSender = null,
+                        isAutoDetected = false,
                         isConfirmed = true,
                         isBookmarked = false
                     )

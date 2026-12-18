@@ -815,7 +815,7 @@ fun AccountEditorDialog(
                     }
                     OutlinedTextField(
                         value = amountText,
-                        onValueChange = { amountText = it },
+                        onValueChange = { amountText = it.replace(",", "") },
                         label = { Text("Amount (${settings.currencySymbol})") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         visualTransformation = CommaAmountVisualTransformation(settings.currencyIso),
@@ -904,7 +904,7 @@ fun AccountEditorDialog(
                     TextButton(onClick = onDismiss) { Text("Cancel") }
                     TextButton(onClick = {
                         if (name.isBlank()) return@TextButton
-                        val parsedBal = amountText.toDoubleOrNull() ?: 0.0
+                        val parsedBal = amountText.replace(",", "").trim().toDoubleOrNull() ?: 0.0
                         val updated = account.copy(
                             name = name.trim(),
                             type = selectedType,

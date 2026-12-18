@@ -35,4 +35,16 @@ class AmountFormatterTest {
         assertEquals("20,000+1,50,000", AmountFormatter.formatExpressionWithCommas("20000+150000", "INR"))
         assertEquals("200,000+5,000", AmountFormatter.formatExpressionWithCommas("200000+5000", "USD"))
     }
+
+    @Test
+    fun testFormatMoneySuppressesNegativeZero() {
+        val inr = AppSettings(currencySymbol = "₹", currencyIso = "INR", decimalPlaces = 2, currencyPositionLeft = true)
+        val suffix = AppSettings(currencySymbol = "₹", currencyIso = "INR", decimalPlaces = 2, currencyPositionLeft = false)
+
+        assertEquals("₹ 0.00", AmountFormatter.formatMoney(-0.001, inr))
+        assertEquals("₹ 0.00", AmountFormatter.formatMoney(-0.0, inr))
+        assertEquals("0.00 ₹", AmountFormatter.formatMoney(-0.001, suffix))
+        assertEquals("-₹ 20.00", AmountFormatter.formatMoney(-20.0, inr))
+        assertEquals("-20.00 ₹", AmountFormatter.formatMoney(-20.0, suffix))
+    }
 }

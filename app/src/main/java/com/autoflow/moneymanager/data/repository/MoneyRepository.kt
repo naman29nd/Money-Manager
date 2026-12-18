@@ -225,6 +225,7 @@ class MoneyRepository(
                 id = 0,
                 amount = itemAmount,
                 timestamp = itemTs,
+                repeatType = "NONE",
                 note = "$baseNote (${i + 1}/$installments)"
             )
             val insertedId = transactionDao.insert(entry)

@@ -432,7 +432,7 @@ fun BudgetSettingDialog(
             text = {
                 OutlinedTextField(
                     value = input,
-                    onValueChange = { input = it },
+                    onValueChange = { input = it.replace(",", "") },
                     label = { Text("Monthly Amount (${settings.currencySymbol})") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     visualTransformation = CommaAmountVisualTransformation(settings.currencyIso),
@@ -441,7 +441,7 @@ fun BudgetSettingDialog(
             },
             confirmButton = {
                 TextButton(onClick = {
-                    val v = input.toDoubleOrNull() ?: 0.0
+                    val v = input.replace(",", "").trim().toDoubleOrNull() ?: 0.0
                     onSaveBudget(catId, v)
                     editingTarget = null
                 }) {

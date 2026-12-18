@@ -1,5 +1,6 @@
 package com.autoflow.moneymanager.ui.components
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -128,11 +129,25 @@ fun CategoryManagerContent(
     // Local snapshot list enables smooth live drag-reordering before persisting orderSeq on drop.
     val localItems = remember { mutableStateListOf<CategoryEntity>() }
     var draggingId by remember { mutableStateOf<Long?>(null) }
+    var pendingOrderIds by remember { mutableStateOf<List<Long>?>(null) }
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
     var rowHeightPx by remember { mutableFloatStateOf(160f) }
 
-    LaunchedEffect(displayedCats, draggingId) {
-        if (draggingId == null) {
+    BackHandler(enabled = activeParent != null && initialParentCategory == null) {
+        activeParentId = null
+    }
+
+    LaunchedEffect(displayedCats, draggingId, pendingOrderIds) {
+        if (draggingId != null) return@LaunchedEffect
+        val pending = pendingOrderIds
+        if (pending != null) {
+            // Keep the dropped visual order until Room emits the matching order (prevents snap-back flicker)
+            if (displayedCats.map { it.id } == pending || displayedCats.map { it.id }.toSet() != pending.toSet()) {
+                pendingOrderIds = null
+                localItems.clear()
+                localItems.addAll(displayedCats)
+            }
+        } else {
             localItems.clear()
             localItems.addAll(displayedCats)
         }
@@ -312,12 +327,14 @@ fun CategoryManagerContent(
                                             },
                                             onDragEnd = {
                                                 val snapshot = localItems.toList()
+                                                pendingOrderIds = snapshot.map { it.id }
                                                 draggingId = null
                                                 dragOffsetY = 0f
                                                 onReorderCategories(snapshot)
                                             },
                                             onDragCancel = {
                                                 val snapshot = localItems.toList()
+                                                pendingOrderIds = snapshot.map { it.id }
                                                 draggingId = null
                                                 dragOffsetY = 0f
                                                 onReorderCategories(snapshot)
@@ -556,7 +573,7 @@ private fun CategoryEditDialog(
                 )
                 OutlinedTextField(
                     value = icon,
-                    onValueChange = { icon = it.take(4) },
+                    onValueChange = { icon = takeGraphemes(it, 2) },
                     label = { Text("Emoji / Icon (optional)") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -597,4 +614,40 @@ private fun CategoryEditDialog(
             TextButton(onClick = onDismiss) { Text("Cancel") }
         }
     )
+}
+
+/** Takes at most [maxGraphemes] user-perceived characters so multi-code-point emojis are never sliced mid-sequence. */
+internal fun takeGraphemes(input: String, maxGraphemes: Int): String {
+    if (input.isEmpty() || maxGraphemes <= 0) return ""
+    var i = 0
+    var count = 0
+    while (i < input.length && count < maxGraphemes) {
+        val cp = input.codePointAt(i)
+        i += Character.charCount(cp)
+        // Pair two regional indicator symbols (e.g. country flags like 🇮🇳) into one grapheme.
+        if (cp in 0x1F1E6..0x1F1FF && i < input.length) {
+            val next = input.codePointAt(i)
+            if (next in 0x1F1E6..0x1F1FF) i += Character.charCount(next)
+        }
+        // Attach ZWJ sequences, variation selectors, skin-tone modifiers, tags, and combining marks.
+        while (i < input.length) {
+            val next = input.codePointAt(i)
+            when {
+                next == 0x200D -> {
+                    i += Character.charCount(next)
+                    if (i < input.length) i += Character.charCount(input.codePointAt(i))
+                }
+                next == 0xFE0E || next == 0xFE0F || next == 0x20E3 ||
+                    next in 0x1F3FB..0x1F3FF || next in 0xE0020..0xE007F ||
+                    Character.getType(next) in setOf(
+                        Character.NON_SPACING_MARK.toInt(),
+                        Character.ENCLOSING_MARK.toInt(),
+                        Character.COMBINING_SPACING_MARK.toInt()
+                    ) -> i += Character.charCount(next)
+                else -> break
+            }
+        }
+        count++
+    }
+    return input.substring(0, i)
 }

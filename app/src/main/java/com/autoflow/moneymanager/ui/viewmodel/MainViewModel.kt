@@ -15,6 +15,7 @@ import com.autoflow.moneymanager.MoneyManagerApp
 import com.autoflow.moneymanager.data.local.MoneyManagerDatabase
 import com.autoflow.moneymanager.data.local.entity.MerchantRuleEntity
 import com.autoflow.moneymanager.data.repository.ExpenseSplitSpec
+import com.autoflow.moneymanager.engine.RepeatTransactionProcessor
 import com.autoflow.moneymanager.data.local.AppSettings
 import com.autoflow.moneymanager.data.local.CurrencyOption
 import com.autoflow.moneymanager.data.local.SettingsManager
@@ -790,6 +791,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun resetAllData() {
         viewModelScope.launch {
             repository.resetAllData()
+            RepeatTransactionProcessor.clearState(app)
             settingsManager.resetToDefaults()
             _filter.value = TransactionFilter()
             _multiSelectIds.value = emptySet()
@@ -864,7 +866,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             root.put("accounts", accArr)
 
             val catArr = JSONArray()
-            val catNameById = categories.value.associate { it.id to it.name }
+            val catById = categories.value.associateBy { it.id }
+            val catNameById = catById.mapValues { it.value.name }
             categories.value.forEach { c ->
                 catArr.put(JSONObject().apply {
                     put("id", c.id)
@@ -903,6 +906,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 ruleArr.put(JSONObject().apply {
                     put("merchantPattern", r.merchantPattern)
                     put("categoryName", catNameById[r.categoryId] ?: "Other")
+                    put("categoryType", catById[r.categoryId]?.type?.name ?: TransactionType.EXPENSE.name)
                     put("accountName", r.defaultAccountId?.let { id -> accounts.value.firstOrNull { it.id == id }?.name } ?: "")
                     put("hitCount", r.hitCount)
                     put("isIgnored", r.isIgnored)
@@ -962,6 +966,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     roomDb = app.database,
                     settingsManager = settingsManager
                 ).also {
+                    RepeatTransactionProcessor.clearState(app)
                     com.autoflow.moneymanager.ui.widget.MoneyWidgetUpdater.refreshAll(app)
                 }
             }
@@ -1181,8 +1186,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         val pattern = obj.optString("merchantPattern", "").trim().lowercase()
                         if (pattern.isBlank()) continue
                         val cName = obj.optString("categoryName", "Other")
+                        val cType = obj.optString("categoryType", "").takeIf { it.isNotBlank() }?.let { raw ->
+                            runCatching { TransactionType.valueOf(raw) }.getOrNull()
+                        }
                         val aName = obj.optString("accountName", "")
-                        val catId = allCats.firstOrNull { it.name.equals(cName, true) && it.parentId == null }?.id ?: fallbackCat.id
+                        val catId = allCats.firstOrNull {
+                            it.name.equals(cName, true) && it.parentId == null && (cType == null || it.type == cType)
+                        }?.id
+                            ?: allCats.firstOrNull { it.name.equals(cName, true) && it.parentId == null }?.id
+                            ?: fallbackCat.id
                         val accId = if (aName.isNotBlank()) updatedAccs.firstOrNull { it.name.equals(aName, true) }?.id else null
                         val lastAmt = if (obj.has("lastAmount") && !obj.isNull("lastAmount")) obj.optDouble("lastAmount") else null
                         ruleDao.insertOrUpdate(
@@ -1214,6 +1226,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
             }
+            RepeatTransactionProcessor.clearState(app)
             com.autoflow.moneymanager.ui.widget.MoneyWidgetUpdater.refreshAll(app)
             importedCount
         }

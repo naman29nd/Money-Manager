@@ -342,16 +342,29 @@ fun TransactionEntryScreen(
         }
     }
 
-    LaunchedEffect(splitEnabled, expenseCategories, selectedCategoryId) {
-        if (splitEnabled && splitOthersCategoryId == null && expenseCategories.isNotEmpty()) {
-            val preferred = expenseCategories.firstOrNull { cat ->
-                val lower = cat.name.lowercase()
-                cat.id != selectedCategoryId && (
-                    "friend" in lower || "family" in lower || "given" in lower || "gift" in lower || "social" in lower
-                )
-            } ?: expenseCategories.firstOrNull { it.id != selectedCategoryId }
-                ?: expenseCategories.first()
-            splitOthersCategoryId = preferred.id
+    LaunchedEffect(mainCategories, selectedCategoryId, txType) {
+        if (txType != TransactionType.TRANSFER && selectedCategoryId != null && mainCategories.isNotEmpty()) {
+            if (mainCategories.none { it.id == selectedCategoryId }) {
+                selectedCategoryId = null
+                selectedSubcategory = null
+            }
+        }
+    }
+
+    LaunchedEffect(splitEnabled, expenseCategories, selectedCategoryId, splitOthersCategoryId) {
+        if (splitEnabled && expenseCategories.isNotEmpty()) {
+            val currentInvalid = splitOthersCategoryId == null || expenseCategories.none { it.id == splitOthersCategoryId }
+            if (currentInvalid) {
+                val preferred = expenseCategories.firstOrNull { cat ->
+                    val lower = cat.name.lowercase()
+                    cat.id != selectedCategoryId && (
+                        "friend" in lower || "family" in lower || "given" in lower || "gift" in lower || "social" in lower
+                    )
+                } ?: expenseCategories.firstOrNull { it.id != selectedCategoryId }
+                    ?: expenseCategories.first()
+                splitOthersCategoryId = preferred.id
+                splitOthersSubcategory = null
+            }
         }
     }
 
@@ -371,7 +384,8 @@ fun TransactionEntryScreen(
         val catId = if (txType == TransactionType.TRANSFER) {
             categories.firstOrNull { it.name.equals("Other", true) }?.id ?: categories.firstOrNull()?.id ?: 1L
         } else {
-            selectedCategoryId ?: mainCategories.firstOrNull()?.id ?: 1L
+            val validSelected = selectedCategoryId?.takeIf { id -> mainCategories.any { it.id == id } }
+            validSelected ?: mainCategories.firstOrNull()?.id ?: categories.firstOrNull()?.id ?: 1L
         }
         val toId = if (txType == TransactionType.TRANSFER) {
             selectedToAccountId ?: accounts.firstOrNull { it.id != accId }?.id ?: accId
@@ -383,13 +397,14 @@ fun TransactionEntryScreen(
         }
 
         val resolvedSplit: ExpenseSplitSpec? = if (splitEnabled && txType == TransactionType.EXPENSE) {
-            val myAmt = splitMyAmountExpr.toDoubleOrNull() ?: 0.0
+            val myAmt = splitMyAmountExpr.replace(",", "").toDoubleOrNull() ?: 0.0
             val othersAmt = Math.round((parsedAmount - myAmt) * 100.0) / 100.0
             if (myAmt <= 0.0 || othersAmt <= 0.0) {
                 errorMessage = "Split amounts must each be greater than 0 and sum to ${AmountFormatter.formatMoney(parsedAmount, settings)}."
                 return
             }
-            val othersCat = splitOthersCategoryId ?: expenseCategories.firstOrNull { it.id != catId }?.id ?: catId
+            val validOthersCat = splitOthersCategoryId?.takeIf { id -> expenseCategories.any { it.id == id } }
+            val othersCat = validOthersCat ?: expenseCategories.firstOrNull { it.id != catId }?.id ?: catId
             ExpenseSplitSpec(
                 myAmount = myAmt,
                 othersAmount = othersAmt,
@@ -969,6 +984,7 @@ fun TransactionEntryScreen(
                             othersNote = splitOthersNote,
                             settings = settings,
                             accentColor = typeAccent,
+                            hasRepeatOrInstallment = (repeatType != "NONE" || installmentMonths > 1),
                             onSelectPeopleCount = { n ->
                                 splitPeopleCount = n.coerceIn(2, 50)
                                 splitAutoSync = true
@@ -1975,6 +1991,7 @@ private fun ExpenseSplitCard(
     othersNote: String,
     settings: AppSettings,
     accentColor: Color,
+    hasRepeatOrInstallment: Boolean = false,
     onSelectPeopleCount: (Int) -> Unit,
     onMyAmountChange: (String) -> Unit,
     onOpenOthersCategory: () -> Unit,
@@ -2179,6 +2196,13 @@ private fun ExpenseSplitCard(
                     "${AmountFormatter.formatMoney(othersAmount, settings)} in ${othersCategory?.name ?: "Others"}",
                 fontSize = 11.5.sp,
                 color = colors.textMedium
+            )
+        }
+        if (hasRepeatOrInstallment) {
+            Text(
+                text = "Note: Repeat and Installments are disabled when Split is enabled.",
+                fontSize = 11.sp,
+                color = colors.expenseColor
             )
         }
     }

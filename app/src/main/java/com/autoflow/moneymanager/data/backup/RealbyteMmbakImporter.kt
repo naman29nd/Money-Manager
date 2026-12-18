@@ -313,8 +313,11 @@ object RealbyteMmbakImporter {
             val initialBalanceByAccId = mutableMapOf<Long, Double>()
             val computedBalanceByAccId = mutableMapOf<Long, Double>()
 
-            rawAssets.forEachIndexed { idx, ra ->
+            var assignedDefault = false
+            rawAssets.forEach { ra ->
                 val accType = mapGroupTypeToAccountType(ra.groupTypeInt, ra.groupName)
+                val makeDefault = !assignedDefault && !ra.isHidden
+                if (makeDefault) assignedDefault = true
                 val insertedId = accDao.insert(
                     AccountEntity(
                         name = ra.name,
@@ -322,7 +325,7 @@ object RealbyteMmbakImporter {
                         balance = 0.0,
                         initialAmount = 0.0,
                         currency = detectedSymbol,
-                        isDefault = (idx == 0 && !ra.isHidden),
+                        isDefault = makeDefault,
                         includeInTotals = true,
                         isHidden = ra.isHidden,
                         settlementDay = ra.settleDay,
