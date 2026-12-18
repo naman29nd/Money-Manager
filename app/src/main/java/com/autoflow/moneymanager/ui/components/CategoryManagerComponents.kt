@@ -46,6 +46,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -129,9 +130,10 @@ fun CategoryManagerContent(
     // Local snapshot list enables smooth live drag-reordering before persisting orderSeq on drop.
     val localItems = remember { mutableStateListOf<CategoryEntity>() }
     var draggingId by remember { mutableStateOf<Long?>(null) }
+    var dragStartSnapshot by remember { mutableStateOf<List<CategoryEntity>?>(null) }
     var pendingOrderIds by remember { mutableStateOf<List<Long>?>(null) }
     var dragOffsetY by remember { mutableFloatStateOf(0f) }
-    var rowHeightPx by remember { mutableFloatStateOf(160f) }
+    val rowHeightsPx = remember { mutableStateMapOf<Long, Float>() }
 
     BackHandler(enabled = activeParent != null && initialParentCategory == null) {
         activeParentId = null
@@ -299,7 +301,7 @@ fun CategoryManagerContent(
                             }
                             .onGloballyPositioned { coords ->
                                 if (!isDragging && coords.size.height > 0) {
-                                    rowHeightPx = coords.size.height.toFloat()
+                                    rowHeightsPx[cat.id] = coords.size.height.toFloat()
                                 }
                             }
                             .animateItem()
@@ -322,37 +324,48 @@ fun CategoryManagerContent(
                                     .pointerInput(cat.id) {
                                         detectVerticalDragGestures(
                                             onDragStart = {
+                                                dragStartSnapshot = localItems.toList()
                                                 draggingId = cat.id
                                                 dragOffsetY = 0f
                                             },
                                             onDragEnd = {
                                                 val snapshot = localItems.toList()
                                                 pendingOrderIds = snapshot.map { it.id }
+                                                dragStartSnapshot = null
                                                 draggingId = null
                                                 dragOffsetY = 0f
                                                 onReorderCategories(snapshot)
                                             },
                                             onDragCancel = {
-                                                val snapshot = localItems.toList()
-                                                pendingOrderIds = snapshot.map { it.id }
+                                                dragStartSnapshot?.let { original ->
+                                                    localItems.clear()
+                                                    localItems.addAll(original)
+                                                }
+                                                dragStartSnapshot = null
                                                 draggingId = null
                                                 dragOffsetY = 0f
-                                                onReorderCategories(snapshot)
                                             },
                                             onVerticalDrag = { change, dragAmount ->
                                                 change.consume()
                                                 dragOffsetY += dragAmount
-                                                val stride = rowHeightPx.coerceAtLeast(80f)
                                                 val curIdx = localItems.indexOfFirst { it.id == draggingId }
                                                 if (curIdx >= 0) {
-                                                    if (dragOffsetY > stride * 0.55f && curIdx < localItems.lastIndex) {
-                                                        val moved = localItems.removeAt(curIdx)
-                                                        localItems.add(curIdx + 1, moved)
-                                                        dragOffsetY -= stride
-                                                    } else if (dragOffsetY < -stride * 0.55f && curIdx > 0) {
-                                                        val moved = localItems.removeAt(curIdx)
-                                                        localItems.add(curIdx - 1, moved)
-                                                        dragOffsetY += stride
+                                                    if (dragOffsetY > 0f && curIdx < localItems.lastIndex) {
+                                                        val targetId = localItems[curIdx + 1].id
+                                                        val stride = (rowHeightsPx[targetId] ?: 160f).coerceAtLeast(80f)
+                                                        if (dragOffsetY > stride * 0.55f) {
+                                                            val moved = localItems.removeAt(curIdx)
+                                                            localItems.add(curIdx + 1, moved)
+                                                            dragOffsetY -= stride
+                                                        }
+                                                    } else if (dragOffsetY < 0f && curIdx > 0) {
+                                                        val targetId = localItems[curIdx - 1].id
+                                                        val stride = (rowHeightsPx[targetId] ?: 160f).coerceAtLeast(80f)
+                                                        if (dragOffsetY < -stride * 0.55f) {
+                                                            val moved = localItems.removeAt(curIdx)
+                                                            localItems.add(curIdx - 1, moved)
+                                                            dragOffsetY += stride
+                                                        }
                                                     }
                                                 }
                                             }

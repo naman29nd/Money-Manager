@@ -45,6 +45,10 @@ class RecentFeedWidgetProvider : AppWidgetProvider() {
             }
         }
 
+        suspend fun updateWidgetsSuspend(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
+            renderWidgets(context.applicationContext, appWidgetManager, appWidgetIds)
+        }
+
         private suspend fun renderWidgets(
             context: Context,
             appWidgetManager: AppWidgetManager,

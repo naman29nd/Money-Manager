@@ -7,7 +7,10 @@ import android.net.Uri
 import android.os.Build
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.net.HttpURLConnection
@@ -285,13 +288,15 @@ object AppUpdater {
         fileName: String,
         onProgress: (downloadedBytes: Long, totalBytes: Long) -> Unit
     ): Result<File> = withContext(Dispatchers.IO) {
-        runCatching {
+        var outFile: File? = null
+        try {
             val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
             updatesDir.listFiles()?.forEach { old -> runCatching { old.delete() } }
 
             val safeName = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_")
                 .ifBlank { "MoneyManager-update.apk" }
-            val outFile = File(updatesDir, safeName)
+            val targetFile = File(updatesDir, safeName)
+            outFile = targetFile
 
             val conn = (URL(downloadUrl).openConnection() as HttpURLConnection).apply {
                 requestMethod = "GET"
@@ -309,9 +314,10 @@ object AppUpdater {
                 val total = conn.contentLengthLong.coerceAtLeast(0L)
                 var downloaded = 0L
                 conn.inputStream.use { input ->
-                    outFile.outputStream().use { output ->
+                    targetFile.outputStream().use { output ->
                         val buffer = ByteArray(16 * 1024)
                         while (true) {
+                            currentCoroutineContext().ensureActive()
                             val read = input.read(buffer)
                             if (read == -1) break
                             output.write(buffer, 0, read)
@@ -320,13 +326,22 @@ object AppUpdater {
                         }
                     }
                 }
-                if (outFile.length() < 100_000L) {
-                    error("Downloaded file looks incomplete (${outFile.length()} bytes)")
+                if (total > 0L && downloaded != total) {
+                    error("Downloaded file is incomplete ($downloaded of $total bytes)")
                 }
-                outFile
+                if (targetFile.length() < 100_000L) {
+                    error("Downloaded file looks incomplete (${targetFile.length()} bytes)")
+                }
+                Result.success(targetFile)
             } finally {
                 conn.disconnect()
             }
+        } catch (e: CancellationException) {
+            runCatching { outFile?.delete() }
+            throw e
+        } catch (e: Exception) {
+            runCatching { outFile?.delete() }
+            Result.failure(e)
         }
     }
 

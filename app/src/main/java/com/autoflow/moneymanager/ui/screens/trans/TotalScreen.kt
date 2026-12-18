@@ -64,6 +64,7 @@ import com.autoflow.moneymanager.ui.theme.LocalMoneyColors
 import com.autoflow.moneymanager.ui.theme.MoneyMotion
 import com.autoflow.moneymanager.ui.theme.pressBounce
 import com.autoflow.moneymanager.ui.viewmodel.MainViewModel
+import java.math.BigDecimal
 import kotlin.math.roundToInt
 
 @Composable
@@ -281,7 +282,7 @@ private fun TotalSummaryLine(label: String, value: String) {
 @Composable
 private fun BudgetProgressRow(item: BudgetProgressItem, settings: AppSettings) {
     val colors = LocalMoneyColors.current
-    val pct = (item.progressFraction * 100f).roundToInt()
+    val pct = if (item.budget.amount > 0) ((item.spent / item.budget.amount) * 100.0).roundToInt() else 0
     val over = item.remaining < 0
     val targetFraction = item.progressFraction.coerceIn(0f, 1f)
     val animatedFraction by animateFloatAsState(
@@ -425,15 +426,27 @@ fun BudgetSettingDialog(
 
     editingTarget?.let { (catId, label) ->
         val existingAmt = budgets.firstOrNull { it.categoryId == catId }?.amount ?: 0.0
-        var input by remember { mutableStateOf(if (existingAmt > 0) existingAmt.toString() else "") }
+        var input by remember(catId) {
+            mutableStateOf(
+                if (existingAmt > 0) BigDecimal.valueOf(existingAmt).stripTrailingZeros().toPlainString() else ""
+            )
+        }
+        var inputError by remember(catId) { mutableStateOf<String?>(null) }
         AlertDialog(
             onDismissRequest = { editingTarget = null },
             title = { Text(label, fontSize = 16.sp) },
             text = {
                 OutlinedTextField(
                     value = input,
-                    onValueChange = { input = it.replace(",", "") },
+                    onValueChange = {
+                        input = it.replace(",", "")
+                        inputError = null
+                    },
                     label = { Text("Monthly Amount (${settings.currencySymbol})") },
+                    isError = inputError != null,
+                    supportingText = inputError?.let { msg ->
+                        { Text(msg, color = colors.expenseColor, fontSize = 12.sp) }
+                    },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     visualTransformation = CommaAmountVisualTransformation(settings.currencyIso),
                     singleLine = true
@@ -441,9 +454,19 @@ fun BudgetSettingDialog(
             },
             confirmButton = {
                 TextButton(onClick = {
-                    val v = input.replace(",", "").trim().toDoubleOrNull() ?: 0.0
-                    onSaveBudget(catId, v)
-                    editingTarget = null
+                    val trimmed = input.replace(",", "").trim()
+                    if (trimmed.isEmpty()) {
+                        onSaveBudget(catId, 0.0)
+                        editingTarget = null
+                    } else {
+                        val v = trimmed.toDoubleOrNull()
+                        if (v == null || !v.isFinite() || v < 0.0) {
+                            inputError = "Enter a valid non-negative amount."
+                        } else {
+                            onSaveBudget(catId, v)
+                            editingTarget = null
+                        }
+                    }
                 }) {
                     Text("Save", color = colors.accent)
                 }

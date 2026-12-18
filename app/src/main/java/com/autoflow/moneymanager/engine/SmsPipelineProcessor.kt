@@ -25,6 +25,8 @@ import com.autoflow.moneymanager.engine.sms.SmsParser
 import com.autoflow.moneymanager.ui.screens.sms.SmsPopupActivity
 import com.autoflow.moneymanager.ui.viewmodel.MainViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -40,6 +42,19 @@ object SmsPipelineProcessor {
     data class AccountResolution(
         val account: AccountEntity,
         val matchedExplicitly: Boolean
+    )
+
+    private val processMutex = Mutex()
+
+    private data class PopupRequest(
+        val txId: Long,
+        val isKnownRepeat: Boolean,
+        val parsed: ParsedSms,
+        val account: AccountEntity,
+        val category: CategoryEntity,
+        val defaultNote: String,
+        val currencySymbol: String,
+        val currencyIso: String
     )
 
     suspend fun processIncomingSms(
@@ -61,124 +76,136 @@ object SmsPipelineProcessor {
         val repo = app?.repository ?: MoneyRepository(MoneyManagerDatabase.getDatabase(context.applicationContext))
         val learningEngine = app?.merchantLearningEngine ?: MerchantLearningEngine.getInstance(context.applicationContext)
 
-        if (repo.isDuplicateAutoTransaction(
-                amount = parsed.amount,
-                type = parsed.type,
-                timestamp = parsed.timestamp,
-                merchant = parsed.merchant,
-                rawSms = smsBody
-            )
-        ) {
-            return@withContext
-        }
-
-        val resolution = resolveAccount(repo, parsed)
-        if (shouldIgnoreSmsSource(parsed, settings.ignoredSmsSources, resolution)) {
-            return@withContext
-        }
-
-        val matchedRule = learningEngine.findMatchingRule(parsed.merchant)
-
-        if (matchedRule?.isIgnored == true) {
-            return@withContext
-        }
-
-        var categories = repo.getAllCategoriesList()
-        if (categories.isEmpty()) {
-            repo.ensureSeededData()
-            categories = repo.getAllCategoriesList()
-        }
-
-        if (matchedRule != null) {
-            // Case C: Repeat merchant -> auto-save immediately with blank description
-            val typeMatchedCategory = categories.firstOrNull { it.id == matchedRule.categoryId && it.type == parsed.type }
-            val category = typeMatchedCategory ?: pickFallbackCategory(categories, parsed.type)
-                ?: return@withContext
-
-            val preferredAccount = if (resolution.matchedExplicitly) {
-                resolution.account
-            } else {
-                matchedRule.defaultAccountId?.let { repo.getAccountById(it) } ?: resolution.account
-            }
-
-            val autoNote = if (typeMatchedCategory != null) {
-                matchedRule.defaultNote.ifBlank { parsed.merchant }
-            } else {
-                parsed.merchant
-            }
-            val autoSubcat = if (typeMatchedCategory != null) matchedRule.subcategoryName else null
-            val autoTx = TransactionEntity(
-                type = parsed.type,
-                amount = parsed.amount,
-                accountId = preferredAccount.id,
-                categoryId = category.id,
-                subcategoryName = autoSubcat,
-                payee = parsed.merchant,
-                note = autoNote,
-                description = "",
-                timestamp = parsed.timestamp,
-                smsRaw = smsBody,
-                smsSender = sender,
-                isAutoDetected = true,
-                isConfirmed = typeMatchedCategory != null,
-                currencySymbol = settings.currencySymbol
-            )
-            val savedId = repo.saveTransaction(autoTx)
-            // Only reinforce the merchant rule when transaction type matches the rule's category type
-            if (typeMatchedCategory != null) {
-                learningEngine.learnRule(
+        val popupRequest = processMutex.withLock {
+            if (repo.isDuplicateAutoTransaction(
+                    amount = parsed.amount,
+                    type = parsed.type,
+                    timestamp = parsed.timestamp,
                     merchant = parsed.merchant,
-                    categoryId = category.id,
+                    rawSms = smsBody
+                )
+            ) {
+                return@withLock null
+            }
+
+            val resolution = resolveAccount(repo, parsed)
+            if (shouldIgnoreSmsSource(parsed, settings.ignoredSmsSources, resolution)) {
+                return@withLock null
+            }
+
+            val matchedRule = learningEngine.findMatchingRule(parsed.merchant)
+
+            if (matchedRule?.isIgnored == true) {
+                return@withLock null
+            }
+
+            var categories = repo.getAllCategoriesList()
+            if (categories.isEmpty()) {
+                repo.ensureSeededData()
+                categories = repo.getAllCategoriesList()
+            }
+
+            if (matchedRule != null) {
+                // Case C: Repeat merchant -> auto-save immediately with blank description
+                val typeMatchedCategory = categories.firstOrNull { it.id == matchedRule.categoryId && it.type == parsed.type }
+                val category = typeMatchedCategory ?: pickFallbackCategory(categories, parsed.type)
+                    ?: return@withLock null
+
+                val preferredAccount = if (resolution.matchedExplicitly) {
+                    resolution.account
+                } else {
+                    matchedRule.defaultAccountId?.let { repo.getAccountById(it) } ?: resolution.account
+                }
+
+                val autoNote = if (typeMatchedCategory != null) {
+                    matchedRule.defaultNote.ifBlank { parsed.merchant }
+                } else {
+                    parsed.merchant
+                }
+                val autoSubcat = if (typeMatchedCategory != null) matchedRule.subcategoryName else null
+                val autoTx = TransactionEntity(
+                    type = parsed.type,
+                    amount = parsed.amount,
                     accountId = preferredAccount.id,
-                    defaultNote = autoNote,
+                    categoryId = category.id,
                     subcategoryName = autoSubcat,
-                    lastAmount = parsed.amount
+                    payee = parsed.merchant,
+                    note = autoNote,
+                    description = "",
+                    timestamp = parsed.timestamp,
+                    smsRaw = smsBody,
+                    smsSender = sender,
+                    isAutoDetected = true,
+                    isConfirmed = typeMatchedCategory != null,
+                    currencySymbol = settings.currencySymbol
+                )
+                val savedId = repo.saveTransaction(autoTx)
+                // Only reinforce the merchant rule when transaction type matches the rule's category type
+                if (typeMatchedCategory != null) {
+                    learningEngine.learnRule(
+                        merchant = parsed.merchant,
+                        categoryId = category.id,
+                        accountId = preferredAccount.id,
+                        defaultNote = autoNote,
+                        subcategoryName = autoSubcat,
+                        lastAmount = parsed.amount
+                    )
+                }
+
+                PopupRequest(
+                    txId = savedId,
+                    isKnownRepeat = typeMatchedCategory != null,
+                    parsed = parsed,
+                    account = preferredAccount,
+                    category = category,
+                    defaultNote = autoNote,
+                    currencySymbol = settings.currencySymbol,
+                    currencyIso = settings.currencyIso
+                )
+            } else {
+                // Case B: Brand-new merchant -> launch full entry popup
+                val fallbackCat = pickFallbackCategory(categories, parsed.type) ?: return@withLock null
+                val pendingTx = TransactionEntity(
+                    type = parsed.type,
+                    amount = parsed.amount,
+                    accountId = resolution.account.id,
+                    categoryId = fallbackCat.id,
+                    payee = parsed.merchant,
+                    note = "",
+                    description = "",
+                    timestamp = parsed.timestamp,
+                    smsRaw = smsBody,
+                    smsSender = sender,
+                    isAutoDetected = true,
+                    isConfirmed = false,
+                    currencySymbol = settings.currencySymbol
+                )
+                val pendingId = repo.saveTransaction(pendingTx)
+
+                PopupRequest(
+                    txId = pendingId,
+                    isKnownRepeat = false,
+                    parsed = parsed,
+                    account = resolution.account,
+                    category = fallbackCat,
+                    defaultNote = "",
+                    currencySymbol = settings.currencySymbol,
+                    currencyIso = settings.currencyIso
                 )
             }
+        } ?: return@withContext
 
-            launchPopupOrNotification(
-                context = context,
-                txId = savedId,
-                isKnownRepeat = typeMatchedCategory != null,
-                parsed = parsed,
-                account = preferredAccount,
-                category = category,
-                defaultNote = autoNote,
-                currencySymbol = settings.currencySymbol,
-                currencyIso = settings.currencyIso
-            )
-        } else {
-            // Case B: Brand-new merchant -> launch full entry popup
-            val fallbackCat = pickFallbackCategory(categories, parsed.type) ?: return@withContext
-            val pendingTx = TransactionEntity(
-                type = parsed.type,
-                amount = parsed.amount,
-                accountId = resolution.account.id,
-                categoryId = fallbackCat.id,
-                payee = parsed.merchant,
-                note = "",
-                description = "",
-                timestamp = parsed.timestamp,
-                smsRaw = smsBody,
-                smsSender = sender,
-                isAutoDetected = true,
-                isConfirmed = false,
-                currencySymbol = settings.currencySymbol
-            )
-            val pendingId = repo.saveTransaction(pendingTx)
-
-            launchPopupOrNotification(
-                context = context,
-                txId = pendingId,
-                isKnownRepeat = false,
-                parsed = parsed,
-                account = resolution.account,
-                category = fallbackCat,
-                defaultNote = "",
-                currencySymbol = settings.currencySymbol,
-                currencyIso = settings.currencyIso
-            )
-        }
+        launchPopupOrNotification(
+            context = context,
+            txId = popupRequest.txId,
+            isKnownRepeat = popupRequest.isKnownRepeat,
+            parsed = popupRequest.parsed,
+            account = popupRequest.account,
+            category = popupRequest.category,
+            defaultNote = popupRequest.defaultNote,
+            currencySymbol = popupRequest.currencySymbol,
+            currencyIso = popupRequest.currencyIso
+        )
     }
 
     suspend fun resolveAccount(repo: MoneyRepository, parsed: ParsedSms): AccountResolution {
@@ -241,11 +268,14 @@ object SmsPipelineProcessor {
                             matchesWithoutConflictingSuffix(it)
                     }
             } else null
-            val anyCard = cardMatch
-                ?: allAccounts.firstOrNull { !it.isHidden && !it.ignoreAutoSms && it.type == AccountType.CARD && matchesWithoutConflictingSuffix(it) }
-                ?: allAccounts.firstOrNull { it.type == AccountType.CARD && matchesWithoutConflictingSuffix(it) }
-            if (anyCard != null) {
-                return AccountResolution(anyCard, matchedExplicitly = true)
+            if (cardMatch != null) {
+                return AccountResolution(cardMatch, matchedExplicitly = true)
+            }
+            val fallbackCard = allAccounts.firstOrNull {
+                !it.isHidden && !it.ignoreAutoSms && it.type == AccountType.CARD && matchesWithoutConflictingSuffix(it)
+            }
+            if (fallbackCard != null) {
+                return AccountResolution(fallbackCard, matchedExplicitly = false)
             }
         }
 
@@ -278,7 +308,7 @@ object SmsPipelineProcessor {
             ?: categories.firstOrNull()
     }
 
-    private fun launchPopupOrNotification(
+    private suspend fun launchPopupOrNotification(
         context: Context,
         txId: Long,
         isKnownRepeat: Boolean,
@@ -289,7 +319,7 @@ object SmsPipelineProcessor {
         currencySymbol: String,
         currencyIso: String
     ) {
-        com.autoflow.moneymanager.ui.widget.MoneyWidgetUpdater.refreshAll(context)
+        com.autoflow.moneymanager.ui.widget.MoneyWidgetUpdater.refreshAllSuspend(context)
         val popupIntent = SmsPopupActivity.buildIntent(
             context = context,
             txId = txId,
@@ -321,7 +351,7 @@ object SmsPipelineProcessor {
 
         // Graceful fallback: high-priority notification with full-screen/tap launch into SmsPopupActivity
         NotificationEngine.createNotificationChannel(context)
-        val notifId = (txId % 90000L).toInt() + 5000
+        val notifId = 100_000 + (txId % 900_000L).toInt()
         val pendingIntent = PendingIntent.getActivity(
             context,
             notifId,

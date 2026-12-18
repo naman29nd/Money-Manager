@@ -57,22 +57,23 @@ object RealbyteMmbakImporter {
         settingsManager: SettingsManager
     ): MmbakImportResult {
         val tempFile = File(context.cacheDir, "import_realbyte_temp.mmbak")
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            tempFile.outputStream().use { output -> input.copyTo(output) }
-        } ?: error("Cannot open selected backup file.")
-
-        val headerBytes = ByteArray(16)
-        tempFile.inputStream().use { it.read(headerBytes) }
-        val header = String(headerBytes, Charsets.US_ASCII)
-        require(header.startsWith("SQLite format 3")) {
-            "Selected file is not an unencrypted Money Manager (.mmbak) SQLite backup."
-        }
-
-        val sqlite = SQLiteDatabase.openDatabase(tempFile.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
+        var sqlite: SQLiteDatabase? = null
         try {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                tempFile.outputStream().use { output -> input.copyTo(output) }
+            } ?: error("Cannot open selected backup file.")
+
+            val headerBytes = ByteArray(16)
+            tempFile.inputStream().use { it.read(headerBytes) }
+            val header = String(headerBytes, Charsets.US_ASCII)
+            require(header.startsWith("SQLite format 3")) {
+                "Selected file is not an unencrypted Money Manager (.mmbak) SQLite backup."
+            }
+
+            sqlite = SQLiteDatabase.openDatabase(tempFile.absolutePath, null, SQLiteDatabase.OPEN_READONLY)
             return importSqliteDatabase(sqlite, roomDb, settingsManager)
         } finally {
-            sqlite.close()
+            sqlite?.close()
             tempFile.delete()
         }
     }
@@ -102,17 +103,6 @@ object RealbyteMmbakImporter {
                 symbolLeft = pos != "R" && pos != "RIGHT"
             }
         }
-
-        val knownCurrency = SUPPORTED_CURRENCIES.firstOrNull { it.iso.equals(detectedIso, ignoreCase = true) }
-        settingsManager.setCurrency(
-            knownCurrency ?: CurrencyOption(
-                iso = detectedIso,
-                name = detectedName,
-                symbol = detectedSymbol,
-                symbolLeft = symbolLeft,
-                decimals = detectedDecimals
-            )
-        )
 
         // 2. Read ASSETGROUP map (uid -> Pair(groupName, groupTypeInt))
         val groupMap = mutableMapOf<String, Pair<String, Int>>()
@@ -485,7 +475,8 @@ object RealbyteMmbakImporter {
                     }
                     "3" -> {
                         // Transfer OUT row paired with DO_TYPE=4; import only once
-                        val toAccId = rt.toAssetUid?.let { accountIdByUid[it] } ?: fallbackAccountId
+                        // Skip rows whose destination account is missing/unmapped to avoid crediting an unrelated account
+                        val toAccId = rt.toAssetUid?.let { accountIdByUid[it] } ?: return@forEach
                         val tagStr = tagsByTxUid[rt.uid]?.joinToString(", ") ?: ""
                         batchTxs.add(
                             TransactionEntity(
@@ -536,6 +527,17 @@ object RealbyteMmbakImporter {
 
             rawNotes.forEach { n -> noteDao.upsert(n) }
         }
+
+        val knownCurrency = SUPPORTED_CURRENCIES.firstOrNull { it.iso.equals(detectedIso, ignoreCase = true) }
+        settingsManager.setCurrency(
+            knownCurrency ?: CurrencyOption(
+                iso = detectedIso,
+                name = detectedName,
+                symbol = detectedSymbol,
+                symbolLeft = symbolLeft,
+                decimals = detectedDecimals
+            )
+        )
 
         return MmbakImportResult(
             accountsImported = importedAccCount,

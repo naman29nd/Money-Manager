@@ -40,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -62,6 +63,7 @@ fun NoteScreen(
 ) {
     val colors = LocalMoneyColors.current
     val fmt = remember { SimpleDateFormat("EEE, dd/MM/yy hh:mm a", Locale.ENGLISH) }
+    var confirmDeleteNote by remember { mutableStateOf<NoteEntity?>(null) }
 
     if (notes.isEmpty()) {
         EmptyDataPlaceholder(
@@ -79,7 +81,12 @@ fun NoteScreen(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         items(notes, key = { it.id }) { note ->
-            val cardBg = if (colors.isDark) colors.surfaceBg else Color(note.colorHex)
+            val cardBg = if (colors.isDark) {
+                if (note.colorHex == 0xFFFFFFFFL) colors.surfaceBg
+                else lerp(colors.surfaceBg, Color(note.colorHex), 0.18f)
+            } else {
+                Color(note.colorHex)
+            }
             Column(
                 modifier = Modifier
                     .animateItem()
@@ -111,7 +118,7 @@ fun NoteScreen(
                         modifier = Modifier.weight(1f)
                     )
                     IconButton(
-                        onClick = { onDeleteNote(note.id) },
+                        onClick = { confirmDeleteNote = note },
                         modifier = Modifier.size(28.dp)
                     ) {
                         Icon(
@@ -140,6 +147,37 @@ fun NoteScreen(
                 )
             }
         }
+    }
+
+    confirmDeleteNote?.let { note ->
+        AlertDialog(
+            onDismissRequest = { confirmDeleteNote = null },
+            containerColor = colors.surfaceBg,
+            titleContentColor = colors.textPrimary,
+            textContentColor = colors.textMedium,
+            title = { Text("Delete Note?", fontSize = 16.sp, fontWeight = FontWeight.SemiBold) },
+            text = {
+                Text(
+                    text = "Are you sure you want to delete \"${note.title.ifBlank { "Note" }}\"?",
+                    fontSize = 13.sp
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDeleteNote(note.id)
+                        confirmDeleteNote = null
+                    }
+                ) {
+                    Text("Delete", color = colors.expenseColor, fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDeleteNote = null }) {
+                    Text("Cancel", color = colors.textStrong)
+                }
+            }
+        )
     }
 }
 

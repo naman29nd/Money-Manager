@@ -125,10 +125,13 @@ import com.autoflow.moneymanager.ui.theme.TextReversal
 import com.autoflow.moneymanager.ui.theme.pressBounce
 import com.autoflow.moneymanager.ui.theme.rememberActiveSnapshot
 import com.autoflow.moneymanager.ui.viewmodel.MainViewModel
+import java.math.BigDecimal
+import java.math.RoundingMode
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import kotlin.math.floor
 
 private enum class EntryFieldFocus {
     NONE, AMOUNT, FEE, CATEGORY, ACCOUNT, FROM_ACCOUNT, TO_ACCOUNT, NOTE
@@ -197,16 +200,12 @@ fun TransactionEntryScreen(
     }
     var amountExpr by remember {
         mutableStateOf(
-            existing?.transaction?.amount?.let {
-                if (it == it.toLong().toDouble()) it.toLong().toString() else it.toString()
-            } ?: ""
+            existing?.transaction?.amount?.let { formatEditableDecimal(it) } ?: ""
         )
     }
     var feeExpr by remember {
         mutableStateOf(
-            existing?.transaction?.feeAmount?.takeIf { it > 0.0 }?.let {
-                if (it == it.toLong().toDouble()) it.toLong().toString() else it.toString()
-            } ?: ""
+            existing?.transaction?.feeAmount?.takeIf { it > 0.0 }?.let { formatEditableDecimal(it) } ?: ""
         )
     }
     var selectedCategoryId by remember {
@@ -230,7 +229,7 @@ fun TransactionEntryScreen(
         mutableStateOf(
             existing?.transaction?.toAccountId
                 ?: initialToAccountId
-                ?: accounts.firstOrNull { it.id != selectedAccountId }?.id
+                ?: accounts.firstOrNull { !it.isHidden && it.id != selectedAccountId }?.id
         )
     }
     var note by remember { mutableStateOf(existing?.transaction?.note ?: "") }
@@ -331,11 +330,7 @@ fun TransactionEntryScreen(
             val total = evaluateMathExpression(amountExpr) ?: 0.0
             if (total > 0.0) {
                 val (mine, _) = MainViewModel.computeEqualSplit(total, splitPeopleCount)
-                splitMyAmountExpr = if (mine == mine.toLong().toDouble()) {
-                    mine.toLong().toString()
-                } else {
-                    String.format(Locale.US, "%.2f", mine)
-                }
+                splitMyAmountExpr = formatCalcResult(mine)
             } else {
                 splitMyAmountExpr = ""
             }
@@ -369,8 +364,23 @@ fun TransactionEntryScreen(
     }
 
     fun triggerSave(keepAdding: Boolean) {
-        val parsedAmount = evaluateMathExpression(amountExpr) ?: 0.0
-        val parsedFee = evaluateMathExpression(feeExpr) ?: 0.0
+        val evaluatedAmount = evaluateMathExpression(amountExpr)
+        if (amountExpr.isNotBlank() && evaluatedAmount == null) {
+            errorMessage = "Invalid amount expression. Please check your syntax."
+            activeField = EntryFieldFocus.AMOUNT
+            return
+        }
+        val parsedAmount = evaluatedAmount ?: 0.0
+        val evaluatedFee = if (txType == TransactionType.TRANSFER && feeExpr.isNotBlank()) {
+            val feeVal = evaluateMathExpression(feeExpr)
+            if (feeVal == null) {
+                errorMessage = "Invalid fee expression. Please check your syntax."
+                activeField = EntryFieldFocus.FEE
+                return
+            }
+            feeVal
+        } else 0.0
+        val parsedFee = evaluatedFee
         if (parsedAmount <= 0.0) {
             errorMessage = "Please enter an amount greater than 0."
             activeField = EntryFieldFocus.AMOUNT
@@ -385,10 +395,15 @@ fun TransactionEntryScreen(
             categories.firstOrNull { it.name.equals("Other", true) }?.id ?: categories.firstOrNull()?.id ?: 1L
         } else {
             val validSelected = selectedCategoryId?.takeIf { id -> mainCategories.any { it.id == id } }
+            if (validSelected == null && (isSmsReview || !smsCategoryPreselected)) {
+                errorMessage = "Please select a category before saving."
+                activeField = EntryFieldFocus.CATEGORY
+                return
+            }
             validSelected ?: mainCategories.firstOrNull()?.id ?: categories.firstOrNull()?.id ?: 1L
         }
         val toId = if (txType == TransactionType.TRANSFER) {
-            selectedToAccountId ?: accounts.firstOrNull { it.id != accId }?.id ?: accId
+            selectedToAccountId ?: accounts.firstOrNull { !it.isHidden && it.id != accId }?.id ?: accId
         } else null
 
         if (txType == TransactionType.TRANSFER && accId == toId) {
@@ -446,8 +461,15 @@ fun TransactionEntryScreen(
             description = ""
             selectedTags = emptySet()
             photoUri = null
+            isBookmarked = false
+            repeatType = "NONE"
+            installmentMonths = 1
             splitEnabled = false
+            splitPeopleCount = 2
+            splitAutoSync = true
             splitMyAmountExpr = ""
+            splitOthersCategoryId = null
+            splitOthersSubcategory = null
             splitOthersNote = ""
             activeField = EntryFieldFocus.AMOUNT
         } else {
@@ -1178,8 +1200,7 @@ fun TransactionEntryScreen(
                                 onClose = {
                                     val evaluated = evaluateMathExpression(if (isFee) feeExpr else amountExpr)
                                     if (evaluated != null) {
-                                        val fmt = if (evaluated == evaluated.toLong().toDouble()) evaluated.toLong().toString()
-                                        else String.format(Locale.US, "%.2f", evaluated)
+                                        val fmt = formatCalcResult(evaluated)
                                         if (isFee) feeExpr = fmt else amountExpr = fmt
                                     }
                                     activeField = EntryFieldFocus.NONE
@@ -1191,10 +1212,7 @@ fun TransactionEntryScreen(
                                         "CLEAR" -> ""
                                         "DONE" -> {
                                             val evaluated = evaluateMathExpression(current)
-                                            val clean = if (evaluated != null) {
-                                                if (evaluated == evaluated.toLong().toDouble()) evaluated.toLong().toString()
-                                                else String.format(Locale.US, "%.2f", evaluated)
-                                            } else current
+                                            val clean = if (evaluated != null) formatCalcResult(evaluated) else current
                                             if (isFee) feeExpr = clean else amountExpr = clean
                                             // Smooth APKM auto-advance on new entry!
                                             if (!isFee && selectedCategoryId == null && txType != TransactionType.TRANSFER) {
@@ -1206,10 +1224,7 @@ fun TransactionEntryScreen(
                                         }
                                         "=" -> {
                                             val evaluated = evaluateMathExpression(current)
-                                            if (evaluated != null) {
-                                                if (evaluated == evaluated.toLong().toDouble()) evaluated.toLong().toString()
-                                                else String.format(Locale.US, "%.2f", evaluated)
-                                            } else current
+                                            if (evaluated != null) formatCalcResult(evaluated) else current
                                         }
                                         else -> current + key
                                     }
@@ -1266,12 +1281,12 @@ fun TransactionEntryScreen(
                                     if (isTo) {
                                         selectedToAccountId = acc.id
                                         if (selectedAccountId == acc.id) {
-                                            selectedAccountId = accounts.firstOrNull { it.id != acc.id }?.id
+                                            selectedAccountId = accounts.firstOrNull { !it.isHidden && it.id != acc.id }?.id
                                         }
                                     } else {
                                         selectedAccountId = acc.id
                                         if (txType == TransactionType.TRANSFER && selectedToAccountId == acc.id) {
-                                            selectedToAccountId = accounts.firstOrNull { it.id != acc.id }?.id
+                                            selectedToAccountId = accounts.firstOrNull { !it.isHidden && it.id != acc.id }?.id
                                         }
                                     }
                                     activeField = EntryFieldFocus.NONE
@@ -1564,7 +1579,7 @@ private fun DockedAmountKeypad(
                     listOf("7", "8", "9", "-"),
                     listOf("4", "5", "6", "+"),
                     listOf("1", "2", "3", "="),
-                    listOf(".", "0", "(", "DONE")
+                    listOf(".", "0", "(", ")", "DONE")
                 )
                 Column(modifier = Modifier.fillMaxWidth()) {
                     calcRows.forEach { rowKeys ->
@@ -2296,10 +2311,27 @@ private fun OthersCategoryPickerDialog(
     )
 }
 
+internal fun formatEditableDecimal(value: Double): String {
+    if (!value.isFinite()) return ""
+    if (value == 0.0) return "0"
+    return BigDecimal.valueOf(value).stripTrailingZeros().toPlainString()
+}
+
+internal fun formatCalcResult(value: Double): String {
+    if (!value.isFinite()) return ""
+    if (value == 0.0) return "0"
+    val bd = BigDecimal.valueOf(value)
+    return (if (value == floor(value)) bd else bd.setScale(2, RoundingMode.HALF_UP))
+        .stripTrailingZeros()
+        .toPlainString()
+}
+
 fun evaluateMathExpression(expr: String): Double? {
     val clean = expr.replace(" ", "").trim()
     if (clean.isEmpty()) return null
-    return clean.toDoubleOrNull() ?: runCatching {
+    val direct = clean.toDoubleOrNull()
+    if (direct != null && direct.isFinite()) return direct
+    return runCatching {
         var pos = -1
         var ch = 0
 

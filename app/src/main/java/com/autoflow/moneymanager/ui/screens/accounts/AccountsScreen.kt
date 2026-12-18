@@ -88,6 +88,7 @@ import com.autoflow.moneymanager.ui.theme.pressBounce
 import com.autoflow.moneymanager.ui.theme.rememberActiveSnapshot
 import com.autoflow.moneymanager.ui.components.CommaAmountVisualTransformation
 import com.autoflow.moneymanager.ui.viewmodel.MainViewModel
+import java.math.BigDecimal
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
@@ -618,6 +619,115 @@ private fun AccountDetailView(
 
                     if (snapPeriodTxs.isEmpty()) {
                         EmptyDataPlaceholder(message = "No data available.", modifier = Modifier.weight(1f))
+                    } else if (renderedKey.group == 1) {
+                        val activeYear = renderedKey.period
+                        val monthNameFmt = remember { SimpleDateFormat("MMM yyyy", Locale.ENGLISH) }
+                        val monthGroups = remember(snapPeriodTxs, activeYear, settings.monthStartDay, account.id) {
+                            val bounds = (0..11).map { m ->
+                                val mc = Calendar.getInstance().apply {
+                                    set(Calendar.YEAR, activeYear)
+                                    set(Calendar.MONTH, m)
+                                    set(Calendar.DAY_OF_MONTH, 1)
+                                    set(Calendar.HOUR_OF_DAY, 0)
+                                    set(Calendar.MINUTE, 0)
+                                    set(Calendar.SECOND, 0)
+                                    set(Calendar.MILLISECOND, 0)
+                                }
+                                Triple(m, monthNameFmt.format(mc.time), MainViewModel.getBillingPeriodBounds(mc, settings.monthStartDay))
+                            }
+                            bounds.reversed().mapNotNull { (mIdx, label, range) ->
+                                val txs = snapPeriodTxs
+                                    .filter { it.transaction.timestamp in range.first..range.second }
+                                    .sortedByDescending { it.transaction.timestamp }
+                                if (txs.isEmpty()) return@mapNotNull null
+                                val mIncome = txs.sumOf { item ->
+                                    val t = item.transaction
+                                    when {
+                                        t.type == TransactionType.INCOME && t.accountId == account.id -> t.amount
+                                        t.type == TransactionType.TRANSFER && t.toAccountId == account.id -> t.amount
+                                        else -> 0.0
+                                    }
+                                }
+                                val mExpense = txs.sumOf { item ->
+                                    val t = item.transaction
+                                    when {
+                                        t.type == TransactionType.EXPENSE && t.accountId == account.id -> t.amount
+                                        t.type == TransactionType.TRANSFER && t.accountId == account.id -> t.amount + t.feeAmount
+                                        else -> 0.0
+                                    }
+                                }
+                                Triple(mIdx, Triple(label, range, Triple(mIncome, mExpense, mIncome - mExpense)), txs)
+                            }
+                        }
+                        LazyColumn(
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            contentPadding = PaddingValues(bottom = 84.dp)
+                        ) {
+                            monthGroups.forEach { (mIdx, headerInfo, txs) ->
+                                val (mLabel, mRange, sums) = headerInfo
+                                val (mIncome, mExpense, mNet) = sums
+                                item(key = "acc_month_hdr_$mIdx") {
+                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                        HorizontalDivider(thickness = 0.5.dp, color = colors.borderMain)
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .background(colors.canvasBg)
+                                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = mLabel,
+                                                    fontSize = 13.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = colors.textPrimary
+                                                )
+                                                Text(
+                                                    text = "${rangeFmt.format(java.util.Date(mRange.first))} ~ ${rangeFmt.format(java.util.Date(mRange.second))}",
+                                                    fontSize = 10.sp,
+                                                    color = colors.textLight
+                                                )
+                                            }
+                                            Column(horizontalAlignment = Alignment.End) {
+                                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                    Text(
+                                                        text = "+${MainViewModel.formatPlainAmount(mIncome, settings)}",
+                                                        fontSize = 11.5.sp,
+                                                        color = colors.incomeColor
+                                                    )
+                                                    Text(
+                                                        text = "−${MainViewModel.formatPlainAmount(mExpense, settings)}",
+                                                        fontSize = 11.5.sp,
+                                                        color = colors.expenseColor
+                                                    )
+                                                }
+                                                Text(
+                                                    text = "Net ${MainViewModel.formatMoney(mNet, settings)}",
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                    color = colors.textMedium
+                                                )
+                                            }
+                                        }
+                                        HorizontalDivider(thickness = 0.5.dp, color = colors.borderSub)
+                                    }
+                                }
+                                items(txs, key = { it.transaction.id }) { item ->
+                                    Column(modifier = Modifier.animateItem()) {
+                                        TransactionListRow(
+                                            item = item,
+                                            settings = settings,
+                                            isSelected = false,
+                                            onClick = { onEditTransaction(item) },
+                                            onLongClick = {},
+                                            showFullDate = true
+                                        )
+                                        HorizontalDivider(thickness = 0.5.dp, color = colors.borderSub)
+                                    }
+                                }
+                            }
+                        }
                     } else {
                         LazyColumn(
                             modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -695,11 +805,11 @@ fun AccountEditorDialog(
     var selectedType by remember { mutableStateOf(account.type) }
     var amountText by remember {
         mutableStateOf(
-            if (account.balance == 0.0) "0"
-            else if (account.balance == account.balance.toLong().toDouble()) account.balance.toLong().toString()
-            else account.balance.toString()
+            if (account.balance == 0.0 || !account.balance.isFinite()) "0"
+            else BigDecimal.valueOf(account.balance).stripTrailingZeros().toPlainString()
         )
     }
+    var amountError by remember { mutableStateOf<String?>(null) }
     var suffix by remember { mutableStateOf(account.accountNumberSuffix ?: "") }
     var description by remember { mutableStateOf(account.description) }
     var includeInTotals by remember { mutableStateOf(account.includeInTotals) }
@@ -815,8 +925,15 @@ fun AccountEditorDialog(
                     }
                     OutlinedTextField(
                         value = amountText,
-                        onValueChange = { amountText = it.replace(",", "") },
+                        onValueChange = {
+                            amountText = it.replace(",", "")
+                            amountError = null
+                        },
                         label = { Text("Amount (${settings.currencySymbol})") },
+                        isError = amountError != null,
+                        supportingText = amountError?.let { msg ->
+                            { Text(msg, color = colors.expenseColor, fontSize = 12.sp) }
+                        },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         visualTransformation = CommaAmountVisualTransformation(settings.currencyIso),
                         singleLine = true,
@@ -904,7 +1021,17 @@ fun AccountEditorDialog(
                     TextButton(onClick = onDismiss) { Text("Cancel") }
                     TextButton(onClick = {
                         if (name.isBlank()) return@TextButton
-                        val parsedBal = amountText.replace(",", "").trim().toDoubleOrNull() ?: 0.0
+                        val trimmedAmt = amountText.replace(",", "").trim()
+                        val parsedBal = if (trimmedAmt.isEmpty()) {
+                            0.0
+                        } else {
+                            val parsed = trimmedAmt.toDoubleOrNull()
+                            if (parsed == null || !parsed.isFinite()) {
+                                amountError = "Enter a valid number."
+                                return@TextButton
+                            }
+                            parsed
+                        }
                         val updated = account.copy(
                             name = name.trim(),
                             type = selectedType,

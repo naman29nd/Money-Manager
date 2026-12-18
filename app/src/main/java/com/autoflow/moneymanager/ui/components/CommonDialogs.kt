@@ -41,6 +41,7 @@ import androidx.compose.material.icons.outlined.CheckBox
 import androidx.compose.material.icons.outlined.CheckBoxOutlineBlank
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Close
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.NotificationsActive
 import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material3.AlertDialog
@@ -258,7 +259,7 @@ fun FilterDialog(
                         .background(colors.canvasBg)
                 ) {
                     if (activeTab == 0) {
-                        items(accounts) { acc ->
+                        items(accounts, key = { it.id }) { acc ->
                             val checked = acc.id in selectedAccounts
                             Row(
                                 modifier = Modifier
@@ -283,7 +284,7 @@ fun FilterDialog(
                         }
                     } else {
                         val mainCats = categories.filter { it.parentId == null }
-                        items(mainCats) { cat ->
+                        items(mainCats, key = { it.id }) { cat ->
                             val checked = cat.id in selectedCategories
                             Row(
                                 modifier = Modifier
@@ -444,6 +445,21 @@ fun BookmarksDialog(
                                     color = amtColor,
                                     fontWeight = FontWeight.Medium
                                 )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                IconButton(
+                                    onClick = {
+                                        onEditTransaction(item)
+                                        onDismiss()
+                                    },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Edit,
+                                        contentDescription = "Edit",
+                                        tint = colors.textMedium,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                             HorizontalDivider(thickness = 0.5.dp, color = colors.borderSub)
                         }

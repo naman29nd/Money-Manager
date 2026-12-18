@@ -54,6 +54,8 @@
             android:launchMode="singleInstance"
             android:excludeFromRecents="true"
             android:showOnLockScreen="true"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
             android:theme="@style/Theme.MoneyManager"
             android:windowSoftInputMode="adjustResize" />
 
@@ -78,6 +80,8 @@
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
             </intent-filter>
         </receiver>
 
@@ -88,14 +92,6 @@
             <intent-filter>
                 <action android:name="com.naman.moneymanager.ACTION_CONFIRM_TRANSACTION" />
                 <action android:name="com.naman.moneymanager.ACTION_DISMISS_NOTIFICATION" />
-            </intent-filter>
-        </receiver>
-
-        <receiver
-            android:name=".receiver.TestSmsReceiver"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="com.naman.moneymanager.SIMULATE_SMS" />
             </intent-filter>
         </receiver>
 

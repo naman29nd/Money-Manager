@@ -37,8 +37,8 @@ class MerchantLearningEngine(
         listOf("blinkit", "zepto", "instamart", "dmart", "bigbasket", "grofers", "supermarket", "grocery", "spencer", "nature basket") to "Household",
         listOf("uber", "ola", "metro", "irctc", "railway", "rapido", "petrol", "diesel", "fuel", "hpcl", "bpcl", "iocl", "shell", "fastag", "toll") to "Transport",
         listOf("amazon", "flipkart", "myntra", "ajio", "zara", "h&m", "nykaa", "tata cliq", "meesho", "decathlon", "croma", "reliance digital", "ikea") to "Other",
-        listOf("bescom", "airtel", "jio", "vi", "vodafone", "tatasky", "electricity", "broadband", "wifi", "cylinder", "gas", "water", "recharge", "billdesk") to "Household",
         listOf("netflix", "spotify", "prime", "hotstar", "bookmyshow", "pvr", "inox", "youtube", "cinema", "theatre", "movie", "apple music") to "Culture",
+        listOf("bescom", "airtel", "jio", "vi", "vodafone", "tatasky", "electricity", "broadband", "wifi", "cylinder", "gas", "water", "recharge", "billdesk") to "Household",
         listOf("apollo", "1mg", "pharmeasy", "medplus", "practo", "hospital", "clinic", "pharmacy", "diagnostic", "doctor", "dentist") to "Health",
         listOf("nobroker", "rent", "society", "maintenance", "landlord") to "Household",
         listOf("salary", "payroll", "dividend", "interest", "cashback", "refund", "stipend") to "Salary"
@@ -194,16 +194,26 @@ class MerchantLearningEngine(
      */
     suspend fun predictHeuristicCategory(merchant: String, type: TransactionType): CategoryEntity? = withContext(Dispatchers.IO) {
         val norm = normalizeMerchant(merchant)
+        val allCategories = repository?.getAllCategoriesList() ?: categoryDao?.getAllCategories() ?: emptyList()
+        val typedCategories = allCategories.filter { it.type == type }
+
+        suspend fun resolveCategoryByType(categoryName: String): CategoryEntity? {
+            if (allCategories.isNotEmpty()) {
+                return typedCategories.firstOrNull { it.name.equals(categoryName, ignoreCase = true) }
+                    ?: typedCategories.firstOrNull { it.name.contains(categoryName, ignoreCase = true) }
+            }
+            return (repository?.findCategoryByName(categoryName) ?: categoryDao?.findCategoryByName(categoryName))
+                ?.takeIf { it.type == type }
+        }
 
         for ((keywords, categoryName) in HEURISTIC_KEYWORDS) {
-            if (keywords.any { norm.contains(it) }) {
-                val cat = repository?.findCategoryByName(categoryName) ?: categoryDao?.findCategoryByName(categoryName)
+            if (keywords.any { kw -> Regex("\\b${Regex.escape(kw)}\\b").containsMatchIn(norm) }) {
+                val cat = resolveCategoryByType(categoryName)
                 if (cat != null) return@withContext cat
             }
         }
 
-        val fallbackName = "Other"
-        repository?.findCategoryByName(fallbackName) ?: categoryDao?.findCategoryByName(fallbackName)
+        resolveCategoryByType("Other") ?: typedCategories.firstOrNull()
     }
 
     /**

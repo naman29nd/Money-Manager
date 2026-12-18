@@ -76,10 +76,12 @@ fun SearchScreen(
             val matchQ = q.isEmpty() ||
                 tx.note.lowercase().contains(q) ||
                 tx.description.lowercase().contains(q) ||
+                tx.payee.lowercase().contains(q) ||
                 tx.tags.lowercase().contains(q) ||
                 (item.category?.name?.lowercase()?.contains(q) == true) ||
                 (tx.subcategoryName?.lowercase()?.contains(q) == true) ||
-                (item.account?.name?.lowercase()?.contains(q) == true)
+                (item.account?.name?.lowercase()?.contains(q) == true) ||
+                (item.toAccount?.name?.lowercase()?.contains(q) == true)
             val matchAcc = searchFilter.accountIds.isEmpty() || tx.accountId in searchFilter.accountIds ||
                 (tx.toAccountId != null && tx.toAccountId in searchFilter.accountIds)
             val matchCat = searchFilter.categoryIds.isEmpty() || tx.categoryId in searchFilter.categoryIds

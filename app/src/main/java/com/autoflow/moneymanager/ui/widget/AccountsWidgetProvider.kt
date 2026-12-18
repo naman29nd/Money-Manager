@@ -45,6 +45,10 @@ class AccountsWidgetProvider : AppWidgetProvider() {
             }
         }
 
+        suspend fun updateWidgetsSuspend(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
+            renderWidgets(context.applicationContext, appWidgetManager, appWidgetIds)
+        }
+
         private suspend fun renderWidgets(
             context: Context,
             appWidgetManager: AppWidgetManager,
@@ -59,12 +63,23 @@ class AccountsWidgetProvider : AppWidgetProvider() {
                 val config = WidgetConfigPrefs.load(context, appWidgetId)
                 val palette = MoneyWidgetUpdater.resolvePalette(config, settings)
 
-                val visible = if (config.selectedAccountIds.isNotEmpty()) {
+                val allVisible = if (config.selectedAccountIds.isNotEmpty()) {
                     accounts.filter { it.id in config.selectedAccountIds }
                 } else {
                     accounts.filter { !it.isHidden }
                 }
-                val netTotal = visible.filter { it.includeInTotals }.sumOf { it.balance }
+                val displayed = if (config.selectedAccountIds.isNotEmpty()) {
+                    allVisible
+                } else {
+                    allVisible.take(10)
+                }
+                val netTotal = displayed.filter { it.includeInTotals }.sumOf { it.balance }
+                val extraCount = (allVisible.size - displayed.size).coerceAtLeast(0)
+                val netLabel = buildString {
+                    append("Net ")
+                    append(WidgetDateHelper.formatWidgetAmount(netTotal, settings, config.hideBalances))
+                    if (extraCount > 0) append(" (+$extraCount more)")
+                }
 
                 val serviceIntent = Intent(context, WidgetRemoteViewsService::class.java).apply {
                     putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
@@ -86,10 +101,7 @@ class AccountsWidgetProvider : AppWidgetProvider() {
                 val views = RemoteViews(context.packageName, R.layout.widget_accounts).apply {
                     setInt(R.id.widget_container, "setBackgroundResource", palette.bgDrawableRes)
                     setTextColor(R.id.txt_title, palette.primaryText)
-                    setTextViewText(
-                        R.id.txt_net_total,
-                        "Net ${WidgetDateHelper.formatWidgetAmount(netTotal, settings, config.hideBalances)}"
-                    )
+                    setTextViewText(R.id.txt_net_total, netLabel)
                     setTextColor(R.id.txt_net_total, palette.secondaryText)
                     setTextColor(R.id.widget_empty_view, palette.secondaryText)
 

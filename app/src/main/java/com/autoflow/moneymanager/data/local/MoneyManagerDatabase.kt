@@ -25,6 +25,9 @@ import com.autoflow.moneymanager.data.local.entity.TransactionType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import androidx.room.withTransaction
 
 @Database(
     entities = [
@@ -51,6 +54,7 @@ abstract class MoneyManagerDatabase : RoomDatabase() {
     companion object {
         @Volatile
         private var INSTANCE: MoneyManagerDatabase? = null
+        private val populateMutex = Mutex()
 
         private val MIGRATION_3_4 = object : Migration(3, 4) {
             override fun migrate(db: SupportSQLiteDatabase) {
@@ -103,6 +107,18 @@ abstract class MoneyManagerDatabase : RoomDatabase() {
          * - Exact starter Income & Expense categories + subcategories
          */
         suspend fun populateInitialData(database: MoneyManagerDatabase) {
+            if (database.inTransaction()) {
+                populateInitialDataInternal(database)
+            } else {
+                populateMutex.withLock {
+                    database.withTransaction {
+                        populateInitialDataInternal(database)
+                    }
+                }
+            }
+        }
+
+        private suspend fun populateInitialDataInternal(database: MoneyManagerDatabase) {
             val accountDao = database.accountDao()
             val categoryDao = database.categoryDao()
 

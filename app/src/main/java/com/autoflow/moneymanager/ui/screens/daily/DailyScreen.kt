@@ -294,7 +294,10 @@ fun TransactionListRow(
     val metaParts = buildList {
         if (accountLine.isNotBlank()) add(accountLine)
         if (settings.showTimeInList) add(timeFmt.format(Date(tx.timestamp)))
-        if (tx.tags.isNotBlank()) add("#${tx.tags.split(",").first().trim()}")
+        if (tx.tags.isNotBlank()) {
+            val firstTag = tx.tags.split(",").map { it.trim() }.firstOrNull { it.isNotEmpty() }
+            if (firstTag != null) add("#$firstTag")
+        }
     }
 
     val rowBg by animateColorAsState(

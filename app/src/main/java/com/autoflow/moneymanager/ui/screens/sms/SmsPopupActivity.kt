@@ -2,6 +2,7 @@ package com.autoflow.moneymanager.ui.screens.sms
 
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -139,9 +140,14 @@ class SmsPopupActivity : ComponentActivity() {
 
     private var activeIntentState = mutableStateOf<Intent?>(null)
     private val pendingIntentQueue = ArrayDeque<Intent>()
+    private var queuedCountState = mutableStateOf(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        }
         WindowCompat.setDecorFitsSystemWindows(window, false)
         activeIntentState.value = intent
 
@@ -214,309 +220,344 @@ class SmsPopupActivity : ComponentActivity() {
                 val scope = rememberCoroutineScope()
                 var showFullEditor by remember(txId, isKnownRepeat) { mutableStateOf(!isKnownRepeat) }
                 var savingInProgress by remember(txId) { mutableStateOf(false) }
+                val queuedCount = queuedCountState.value
 
                 BackHandler {
-                    closePopupAndReturn()
+                    if (!savingInProgress) closePopupAndReturn()
                 }
 
-                AnimatedContent(
-                    targetState = showFullEditor,
-                    transitionSpec = {
-                        fadeIn(MoneyMotion.Tween180).togetherWith(fadeOut(MoneyMotion.Tween140))
-                    },
-                    label = "SmsPopupModeSwitch"
-                ) { fullMode ->
-                    key(txId, isKnownRepeat) {
-                        if (fullMode) {
-                            TransactionEntryScreen(
-                            existing = effectiveDetails,
-                            initialType = txType,
-                            initialTimestamp = timestamp,
-                            initialAccountId = accountId,
-                            initialToAccountId = null,
-                            accounts = accounts,
-                            categories = categories,
-                            tags = tags,
-                            recentNotes = recentNotes,
-                            settings = settings,
-                            onSelectCurrency = settingsManager::setCurrency,
-                            onAddCategory = { n, icon, t, parent, colorHex ->
-                                scope.launch {
-                                    val nextSeq = (categories
-                                        .filter { it.type == t && it.parentId == parent }
-                                        .maxOfOrNull { it.orderSeq } ?: 0) + 1
-                                    repository.addCategory(
-                                        CategoryEntity(
-                                            name = n.trim(),
-                                            icon = icon.trim(),
-                                            type = t,
-                                            parentId = parent,
-                                            orderSeq = nextSeq,
-                                            colorHex = colorHex
+                Box(modifier = Modifier.fillMaxSize()) {
+                    AnimatedContent(
+                        targetState = showFullEditor,
+                        transitionSpec = {
+                            fadeIn(MoneyMotion.Tween180).togetherWith(fadeOut(MoneyMotion.Tween140))
+                        },
+                        label = "SmsPopupModeSwitch"
+                    ) { fullMode ->
+                        key(txId, isKnownRepeat) {
+                            if (fullMode) {
+                                TransactionEntryScreen(
+                                existing = effectiveDetails,
+                                initialType = txType,
+                                initialTimestamp = timestamp,
+                                initialAccountId = accountId,
+                                initialToAccountId = null,
+                                accounts = accounts,
+                                categories = categories,
+                                tags = tags,
+                                recentNotes = recentNotes,
+                                settings = settings,
+                                onSelectCurrency = settingsManager::setCurrency,
+                                onAddCategory = { n, icon, t, parent, colorHex ->
+                                    scope.launch {
+                                        val nextSeq = (categories
+                                            .filter { it.type == t && it.parentId == parent }
+                                            .maxOfOrNull { it.orderSeq } ?: 0) + 1
+                                        repository.addCategory(
+                                            CategoryEntity(
+                                                name = n.trim(),
+                                                icon = icon.trim(),
+                                                type = t,
+                                                parentId = parent,
+                                                orderSeq = nextSeq,
+                                                colorHex = colorHex
+                                            )
                                         )
-                                    )
-                                }
-                            },
-                            onUpdateCategory = { updated ->
-                                scope.launch { repository.updateCategory(updated.copy(name = updated.name.trim(), icon = updated.icon.trim())) }
-                            },
-                            onReorderCategories = { subset ->
-                                scope.launch { repository.reorderCategories(MainViewModel.computeReorderedCategories(subset)) }
-                            },
-                            onDeleteCategory = { cat ->
-                                scope.launch { repository.deleteCategory(cat) }
-                            },
-                            onAddTag = { name ->
-                                scope.launch { repository.insertTag(name) }
-                            },
-                            onSave = { ex, t, amt, accId, toId, catId, sub, fee, n, desc, tgs, photo, rep, inst, bm, ts, splitSpec ->
-                                savingInProgress = true
-                                scope.launch {
-                                    val oldTx = if (txId > 0L && loadedTx == null) {
-                                        repository.getTransactionById(txId)?.transaction ?: (ex ?: fallbackEntity)
-                                    } else {
-                                        ex ?: fallbackEntity
                                     }
-                                    if (splitSpec != null && t == TransactionType.EXPENSE && splitSpec.myAmount > 0.0 && splitSpec.othersAmount > 0.0) {
-                                        val myTx = oldTx.copy(
-                                            type = TransactionType.EXPENSE,
-                                            amount = splitSpec.myAmount,
-                                            accountId = accId,
-                                            toAccountId = null,
-                                            categoryId = catId,
-                                            subcategoryName = sub,
-                                            feeAmount = 0.0,
-                                            payee = merchant,
-                                            note = n.trim(),
-                                            description = desc.trim(),
-                                            tags = tgs.trim(),
-                                            photoUri = photo,
-                                            repeatType = "NONE",
-                                            installmentMonths = 1,
-                                            isBookmarked = bm,
-                                            timestamp = ts,
-                                            isConfirmed = true,
-                                            isAutoDetected = true,
-                                            currencySymbol = settings.currencySymbol
-                                        )
-                                        val othersNoteResolved = splitSpec.othersNote.trim().ifBlank {
-                                            val base = n.trim()
-                                            if (base.isNotBlank()) "$base (Others)" else "Paid for others"
+                                },
+                                onUpdateCategory = { updated ->
+                                    scope.launch { repository.updateCategory(updated.copy(name = updated.name.trim(), icon = updated.icon.trim())) }
+                                },
+                                onReorderCategories = { subset ->
+                                    scope.launch { repository.reorderCategories(MainViewModel.computeReorderedCategories(subset)) }
+                                },
+                                onDeleteCategory = { cat ->
+                                    scope.launch { repository.deleteCategory(cat) }
+                                },
+                                onAddTag = { name ->
+                                    scope.launch { repository.insertTag(name) }
+                                },
+                                onSave = { ex, t, amt, accId, toId, catId, sub, fee, n, desc, tgs, photo, rep, inst, bm, ts, splitSpec ->
+                                    if (savingInProgress) return@TransactionEntryScreen
+                                    savingInProgress = true
+                                    scope.launch {
+                                        val oldTx = if (txId > 0L && loadedTx == null) {
+                                            repository.getTransactionById(txId)?.transaction ?: (ex ?: fallbackEntity)
+                                        } else {
+                                            ex ?: fallbackEntity
                                         }
-                                        val othersTx = TransactionEntity(
-                                            id = 0L,
-                                            type = TransactionType.EXPENSE,
-                                            amount = splitSpec.othersAmount,
-                                            accountId = accId,
-                                            toAccountId = null,
-                                            categoryId = splitSpec.othersCategoryId,
-                                            payee = merchant,
-                                            note = othersNoteResolved,
-                                            description = desc.trim(),
-                                            tags = tgs.trim(),
-                                            timestamp = ts,
-                                            isAutoDetected = true,
-                                            isConfirmed = true,
-                                            subcategoryName = splitSpec.othersSubcategoryName,
-                                            currencySymbol = settings.currencySymbol
-                                        )
-                                        repository.saveSplitTransactions(
-                                            oldTx = oldTx.takeIf { it.id != 0L },
-                                            myTx = myTx,
-                                            othersTx = othersTx
-                                        )
-                                    } else {
-                                        val updatedTx = oldTx.copy(
-                                            type = t,
-                                            amount = amt,
-                                            accountId = accId,
-                                            toAccountId = if (t == TransactionType.TRANSFER) toId else null,
-                                            categoryId = catId,
-                                            subcategoryName = sub,
-                                            feeAmount = fee,
-                                            payee = merchant,
-                                            note = n.trim(),
-                                            description = desc.trim(),
-                                            tags = tgs.trim(),
-                                            photoUri = photo,
-                                            repeatType = rep,
-                                            installmentMonths = inst,
-                                            isBookmarked = bm,
-                                            timestamp = ts,
-                                            isConfirmed = true,
-                                            isAutoDetected = true,
-                                            currencySymbol = settings.currencySymbol
+                                        if (splitSpec != null && t == TransactionType.EXPENSE && splitSpec.myAmount > 0.0 && splitSpec.othersAmount > 0.0) {
+                                            val myTx = oldTx.copy(
+                                                type = TransactionType.EXPENSE,
+                                                amount = splitSpec.myAmount,
+                                                accountId = accId,
+                                                toAccountId = null,
+                                                categoryId = catId,
+                                                subcategoryName = sub,
+                                                feeAmount = 0.0,
+                                                payee = merchant,
+                                                note = n.trim(),
+                                                description = desc.trim(),
+                                                tags = tgs.trim(),
+                                                photoUri = photo,
+                                                repeatType = "NONE",
+                                                installmentMonths = 1,
+                                                isBookmarked = bm,
+                                                timestamp = ts,
+                                                isConfirmed = true,
+                                                isAutoDetected = true,
+                                                currencySymbol = settings.currencySymbol
+                                            )
+                                            val othersNoteResolved = splitSpec.othersNote.trim().ifBlank {
+                                                val base = n.trim()
+                                                if (base.isNotBlank()) "$base (Others)" else "Paid for others"
+                                            }
+                                            val othersTx = TransactionEntity(
+                                                id = 0L,
+                                                type = TransactionType.EXPENSE,
+                                                amount = splitSpec.othersAmount,
+                                                accountId = accId,
+                                                toAccountId = null,
+                                                categoryId = splitSpec.othersCategoryId,
+                                                payee = merchant,
+                                                note = othersNoteResolved,
+                                                description = desc.trim(),
+                                                tags = tgs.trim(),
+                                                timestamp = ts,
+                                                isAutoDetected = true,
+                                                isConfirmed = true,
+                                                subcategoryName = splitSpec.othersSubcategoryName,
+                                                currencySymbol = settings.currencySymbol
+                                            )
+                                            repository.saveSplitTransactions(
+                                                oldTx = oldTx.takeIf { it.id != 0L },
+                                                myTx = myTx,
+                                                othersTx = othersTx
+                                            )
+                                        } else {
+                                            val updatedTx = oldTx.copy(
+                                                type = t,
+                                                amount = amt,
+                                                accountId = accId,
+                                                toAccountId = if (t == TransactionType.TRANSFER) toId else null,
+                                                categoryId = catId,
+                                                subcategoryName = sub,
+                                                feeAmount = fee,
+                                                payee = merchant,
+                                                note = n.trim(),
+                                                description = desc.trim(),
+                                                tags = tgs.trim(),
+                                                photoUri = photo,
+                                                repeatType = rep,
+                                                installmentMonths = inst,
+                                                isBookmarked = bm,
+                                                timestamp = ts,
+                                                isConfirmed = true,
+                                                isAutoDetected = true,
+                                                currencySymbol = settings.currencySymbol
+                                            )
+                                            if (oldTx.id != 0L) {
+                                                repository.updateTransaction(oldTx, updatedTx)
+                                            } else {
+                                                repository.saveTransaction(updatedTx)
+                                            }
+                                        }
+                                        if (t != TransactionType.TRANSFER) {
+                                            learningEngine.learnRule(
+                                                merchant = merchant,
+                                                categoryId = catId,
+                                                accountId = accId,
+                                                defaultNote = n.trim(),
+                                                subcategoryName = sub,
+                                                lastAmount = amt
+                                            )
+                                        }
+                                        closePopupAndReturn()
+                                    }
+                                },
+                                onDelete = { tx ->
+                                    if (savingInProgress) return@TransactionEntryScreen
+                                    savingInProgress = true
+                                    scope.launch {
+                                        if (tx.id != 0L) repository.deleteTransaction(tx)
+                                        closePopupAndReturn()
+                                    }
+                                },
+                                onDuplicate = {},
+                                onDismiss = {
+                                    if (!savingInProgress) closePopupAndReturn()
+                                },
+                                isSmsReview = true,
+                                smsMerchant = merchant,
+                                smsCategoryPreselected = isKnownRepeat,
+                                smsSuffixToLink = accountSuffix,
+                                smsIsCard = isCardSms,
+                                onLinkSuffixToAccount = { targetAccId, suffix ->
+                                    scope.launch {
+                                        repository.linkAccountSuffixIfEmpty(targetAccId, suffix)
+                                    }
+                                },
+                                onIgnoreOnce = {
+                                    if (savingInProgress) return@TransactionEntryScreen
+                                    savingInProgress = true
+                                    scope.launch {
+                                        val freshTx = if (txId > 0L) repository.getTransactionById(txId)?.transaction else null
+                                        val targetTx = freshTx ?: effectiveDetails.transaction
+                                        if (targetTx.id != 0L) {
+                                            repository.deleteTransaction(targetTx)
+                                        }
+                                        closePopupAndReturn()
+                                    }
+                                },
+                                onIgnoreAccountSuffix = { suffix ->
+                                    if (savingInProgress) return@TransactionEntryScreen
+                                    savingInProgress = true
+                                    scope.launch {
+                                        val freshDetails = if (txId > 0L) repository.getTransactionById(txId) else null
+                                        val targetTx = freshDetails?.transaction ?: effectiveDetails.transaction
+                                        if (targetTx.id != 0L) {
+                                            repository.deleteTransaction(targetTx)
+                                        }
+                                        val acc = freshDetails?.account ?: effectiveDetails.account
+                                        val accMatches = acc != null &&
+                                            acc.accountNumberSuffix?.filter { it.isDigit() } == suffix.filter { it.isDigit() }
+                                        if (accMatches && acc != null) {
+                                            repository.updateAccount(acc.copy(ignoreAutoSms = true))
+                                        } else {
+                                            val label = if (isCardSms) "Card XX$suffix" else "Bank A/c XX$suffix"
+                                            settingsManager.addIgnoredSmsSource(suffix, label = label, isCard = isCardSms)
+                                        }
+                                        closePopupAndReturn()
+                                    }
+                                },
+                                onIgnore = {
+                                    if (savingInProgress) return@TransactionEntryScreen
+                                    savingInProgress = true
+                                    scope.launch {
+                                        val freshTx = if (txId > 0L) repository.getTransactionById(txId)?.transaction else null
+                                        val targetTx = freshTx ?: effectiveDetails.transaction
+                                        if (targetTx.id != 0L) {
+                                            repository.deleteTransaction(targetTx)
+                                        }
+                                        learningEngine.markIgnored(merchant)
+                                        closePopupAndReturn()
+                                    }
+                                }
+                            )
+                        } else {
+                            MinimalRepeatSmsPopup(
+                                txDetails = effectiveDetails,
+                                merchant = merchant,
+                                accountSuffix = accountSuffix,
+                                isCard = isCardSms,
+                                settings = settings,
+                                isSaving = savingInProgress,
+                                pendingQueueCount = queuedCount,
+                                onSave = { updatedNote, updatedDesc, linkSuffix ->
+                                    if (savingInProgress) return@MinimalRepeatSmsPopup
+                                    savingInProgress = true
+                                    scope.launch {
+                                        val oldTx = if (txId > 0L && loadedTx == null) {
+                                            repository.getTransactionById(txId)?.transaction ?: effectiveDetails.transaction
+                                        } else {
+                                            effectiveDetails.transaction
+                                        }
+                                        val newTx = oldTx.copy(
+                                            note = updatedNote.trim(),
+                                            description = updatedDesc.trim(),
+                                            isConfirmed = true
                                         )
                                         if (oldTx.id != 0L) {
-                                            repository.updateTransaction(oldTx, updatedTx)
+                                            repository.updateTransaction(oldTx, newTx)
                                         } else {
-                                            repository.saveTransaction(updatedTx)
+                                            repository.saveTransaction(newTx)
                                         }
-                                    }
-                                    if (t != TransactionType.TRANSFER) {
                                         learningEngine.learnRule(
                                             merchant = merchant,
-                                            categoryId = catId,
-                                            accountId = accId,
-                                            defaultNote = n.trim(),
-                                            subcategoryName = sub,
-                                            lastAmount = amt
+                                            categoryId = oldTx.categoryId,
+                                            accountId = oldTx.accountId,
+                                            defaultNote = updatedNote.trim(),
+                                            subcategoryName = oldTx.subcategoryName,
+                                            lastAmount = oldTx.amount
                                         )
+                                        if (linkSuffix && !accountSuffix.isNullOrBlank()) {
+                                            repository.linkAccountSuffixIfEmpty(oldTx.accountId, accountSuffix)
+                                        }
+                                        closePopupAndReturn()
                                     }
-                                    closePopupAndReturn()
-                                }
-                            },
-                            onDelete = { tx ->
-                                savingInProgress = true
-                                scope.launch {
-                                    if (tx.id != 0L) repository.deleteTransaction(tx)
-                                    closePopupAndReturn()
-                                }
-                            },
-                            onDuplicate = {},
-                            onDismiss = {
-                                if (!savingInProgress) closePopupAndReturn()
-                            },
-                            isSmsReview = true,
-                            smsMerchant = merchant,
-                            smsCategoryPreselected = isKnownRepeat,
-                            smsSuffixToLink = accountSuffix,
-                            smsIsCard = isCardSms,
-                            onLinkSuffixToAccount = { targetAccId, suffix ->
-                                scope.launch {
-                                    repository.linkAccountSuffixIfEmpty(targetAccId, suffix)
-                                }
-                            },
-                            onIgnoreOnce = {
-                                savingInProgress = true
-                                scope.launch {
-                                    val freshTx = if (txId > 0L) repository.getTransactionById(txId)?.transaction else null
-                                    val targetTx = freshTx ?: effectiveDetails.transaction
-                                    if (targetTx.id != 0L) {
-                                        repository.deleteTransaction(targetTx)
+                                },
+                                onFullEdit = { if (!savingInProgress) showFullEditor = true },
+                                onIgnoreOnce = {
+                                    if (savingInProgress) return@MinimalRepeatSmsPopup
+                                    savingInProgress = true
+                                    scope.launch {
+                                        val freshTx = if (txId > 0L) repository.getTransactionById(txId)?.transaction else null
+                                        val targetTx = freshTx ?: effectiveDetails.transaction
+                                        if (targetTx.id != 0L) {
+                                            repository.deleteTransaction(targetTx)
+                                        }
+                                        closePopupAndReturn()
                                     }
-                                    closePopupAndReturn()
-                                }
-                            },
-                            onIgnoreAccountSuffix = { suffix ->
-                                savingInProgress = true
-                                scope.launch {
-                                    val freshDetails = if (txId > 0L) repository.getTransactionById(txId) else null
-                                    val targetTx = freshDetails?.transaction ?: effectiveDetails.transaction
-                                    if (targetTx.id != 0L) {
-                                        repository.deleteTransaction(targetTx)
+                                },
+                                onIgnoreFuture = {
+                                    if (savingInProgress) return@MinimalRepeatSmsPopup
+                                    savingInProgress = true
+                                    scope.launch {
+                                        val freshTx = if (txId > 0L) repository.getTransactionById(txId)?.transaction else null
+                                        val targetTx = freshTx ?: effectiveDetails.transaction
+                                        if (targetTx.id != 0L) {
+                                            repository.deleteTransaction(targetTx)
+                                        }
+                                        learningEngine.markIgnored(merchant)
+                                        closePopupAndReturn()
                                     }
-                                    val acc = freshDetails?.account ?: effectiveDetails.account
-                                    val accMatches = acc != null &&
-                                        acc.accountNumberSuffix?.filter { it.isDigit() } == suffix.filter { it.isDigit() }
-                                    if (accMatches && acc != null) {
-                                        repository.updateAccount(acc.copy(ignoreAutoSms = true))
-                                    } else {
-                                        val label = if (isCardSms) "Card XX$suffix" else "Bank A/c XX$suffix"
-                                        settingsManager.addIgnoredSmsSource(suffix, label = label, isCard = isCardSms)
+                                },
+                                onIgnoreAccountSuffix = { suffix ->
+                                    if (savingInProgress) return@MinimalRepeatSmsPopup
+                                    savingInProgress = true
+                                    scope.launch {
+                                        val freshDetails = if (txId > 0L) repository.getTransactionById(txId) else null
+                                        val targetTx = freshDetails?.transaction ?: effectiveDetails.transaction
+                                        if (targetTx.id != 0L) {
+                                            repository.deleteTransaction(targetTx)
+                                        }
+                                        val acc = freshDetails?.account ?: effectiveDetails.account
+                                        val accMatches = acc != null &&
+                                            acc.accountNumberSuffix?.filter { it.isDigit() } == suffix.filter { it.isDigit() }
+                                        if (accMatches && acc != null) {
+                                            repository.updateAccount(acc.copy(ignoreAutoSms = true))
+                                        } else {
+                                            val label = if (isCardSms) "Card XX$suffix" else "Bank A/c XX$suffix"
+                                            settingsManager.addIgnoredSmsSource(suffix, label = label, isCard = isCardSms)
+                                        }
+                                        closePopupAndReturn()
                                     }
-                                    closePopupAndReturn()
-                                }
-                            },
-                            onIgnore = {
-                                savingInProgress = true
-                                scope.launch {
-                                    val freshTx = if (txId > 0L) repository.getTransactionById(txId)?.transaction else null
-                                    val targetTx = freshTx ?: effectiveDetails.transaction
-                                    if (targetTx.id != 0L) {
-                                        repository.deleteTransaction(targetTx)
-                                    }
-                                    learningEngine.markIgnored(merchant)
-                                    closePopupAndReturn()
-                                }
-                            }
-                        )
-                    } else {
-                        MinimalRepeatSmsPopup(
-                            txDetails = effectiveDetails,
-                            merchant = merchant,
-                            accountSuffix = accountSuffix,
-                            isCard = isCardSms,
-                            settings = settings,
-                            onSave = { updatedNote, updatedDesc, linkSuffix ->
-                                savingInProgress = true
-                                scope.launch {
-                                    val oldTx = if (txId > 0L && loadedTx == null) {
-                                        repository.getTransactionById(txId)?.transaction ?: effectiveDetails.transaction
-                                    } else {
-                                        effectiveDetails.transaction
-                                    }
-                                    val newTx = oldTx.copy(
-                                        note = updatedNote.trim(),
-                                        description = updatedDesc.trim(),
-                                        isConfirmed = true
-                                    )
-                                    if (oldTx.id != 0L) {
-                                        repository.updateTransaction(oldTx, newTx)
-                                    } else {
-                                        repository.saveTransaction(newTx)
-                                    }
-                                    learningEngine.learnRule(
-                                        merchant = merchant,
-                                        categoryId = oldTx.categoryId,
-                                        accountId = oldTx.accountId,
-                                        defaultNote = updatedNote.trim(),
-                                        subcategoryName = oldTx.subcategoryName,
-                                        lastAmount = oldTx.amount
-                                    )
-                                    if (linkSuffix && !accountSuffix.isNullOrBlank()) {
-                                        repository.linkAccountSuffixIfEmpty(oldTx.accountId, accountSuffix)
-                                    }
-                                    closePopupAndReturn()
-                                }
-                            },
-                            onFullEdit = { showFullEditor = true },
-                            onIgnoreOnce = {
-                                savingInProgress = true
-                                scope.launch {
-                                    val freshTx = if (txId > 0L) repository.getTransactionById(txId)?.transaction else null
-                                    val targetTx = freshTx ?: effectiveDetails.transaction
-                                    if (targetTx.id != 0L) {
-                                        repository.deleteTransaction(targetTx)
-                                    }
-                                    closePopupAndReturn()
-                                }
-                            },
-                            onIgnoreFuture = {
-                                savingInProgress = true
-                                scope.launch {
-                                    val freshTx = if (txId > 0L) repository.getTransactionById(txId)?.transaction else null
-                                    val targetTx = freshTx ?: effectiveDetails.transaction
-                                    if (targetTx.id != 0L) {
-                                        repository.deleteTransaction(targetTx)
-                                    }
-                                    learningEngine.markIgnored(merchant)
-                                    closePopupAndReturn()
-                                }
-                            },
-                            onIgnoreAccountSuffix = { suffix ->
-                                savingInProgress = true
-                                scope.launch {
-                                    val freshDetails = if (txId > 0L) repository.getTransactionById(txId) else null
-                                    val targetTx = freshDetails?.transaction ?: effectiveDetails.transaction
-                                    if (targetTx.id != 0L) {
-                                        repository.deleteTransaction(targetTx)
-                                    }
-                                    val acc = freshDetails?.account ?: effectiveDetails.account
-                                    val accMatches = acc != null &&
-                                        acc.accountNumberSuffix?.filter { it.isDigit() } == suffix.filter { it.isDigit() }
-                                    if (accMatches && acc != null) {
-                                        repository.updateAccount(acc.copy(ignoreAutoSms = true))
-                                    } else {
-                                        val label = if (isCardSms) "Card XX$suffix" else "Bank A/c XX$suffix"
-                                        settingsManager.addIgnoredSmsSource(suffix, label = label, isCard = isCardSms)
-                                    }
-                                    closePopupAndReturn()
-                                }
-                            },
-                            onCloseKeepSaved = { closePopupAndReturn() }
-                        )
+                                },
+                                onCloseKeepSaved = { if (!savingInProgress) closePopupAndReturn() }
+                            )
+                        }
+                        }
                     }
+
+                    if (showFullEditor && queuedCount > 0) {
+                        val badgeColors = LocalMoneyColors.current
+                        Surface(
+                            color = badgeColors.surfaceBg,
+                            shape = RoundedCornerShape(999.dp),
+                            border = BorderStroke(0.8.dp, badgeColors.borderMain),
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .statusBarsPadding()
+                                .padding(top = 6.dp)
+                        ) {
+                            Text(
+                                text = "+$queuedCount more pending",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = badgeColors.accent,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -529,6 +570,7 @@ class SmsPopupActivity : ComponentActivity() {
         val incomingTxId = intent.getLongExtra(EXTRA_TX_ID, -2L)
         if (currentTxId > 0L && incomingTxId != currentTxId) {
             pendingIntentQueue.addLast(intent)
+            queuedCountState.value = pendingIntentQueue.size
             return
         }
         setIntent(intent)
@@ -537,6 +579,7 @@ class SmsPopupActivity : ComponentActivity() {
 
     private fun closePopupAndReturn() {
         val next = pendingIntentQueue.removeFirstOrNull()
+        queuedCountState.value = pendingIntentQueue.size
         if (next != null) {
             setIntent(next)
             activeIntentState.value = next
@@ -555,6 +598,8 @@ private fun MinimalRepeatSmsPopup(
     accountSuffix: String?,
     isCard: Boolean,
     settings: AppSettings,
+    isSaving: Boolean,
+    pendingQueueCount: Int,
     onSave: (note: String, description: String, linkSuffix: Boolean) -> Unit,
     onFullEdit: () -> Unit,
     onIgnoreOnce: () -> Unit,
@@ -617,10 +662,27 @@ private fun MinimalRepeatSmsPopup(
                         color = colors.incomeColor,
                         modifier = Modifier.weight(1f)
                     )
-                    TextButton(onClick = onFullEdit) {
+                    if (pendingQueueCount > 0) {
+                        Box(
+                            modifier = Modifier
+                                .padding(end = 6.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(colors.surfaceBg)
+                                .border(0.7.dp, colors.borderMain, RoundedCornerShape(999.dp))
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = "+$pendingQueueCount more pending",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = colors.accent
+                            )
+                        }
+                    }
+                    TextButton(onClick = onFullEdit, enabled = !isSaving) {
                         Text("Full Edit", fontSize = 13.sp, color = colors.accent)
                     }
-                    IconButton(onClick = onCloseKeepSaved, modifier = Modifier.size(34.dp)) {
+                    IconButton(onClick = onCloseKeepSaved, enabled = !isSaving, modifier = Modifier.size(34.dp)) {
                         Icon(Icons.Outlined.Close, contentDescription = "Close", tint = colors.textMedium)
                     }
                 }
@@ -765,14 +827,15 @@ private fun MinimalRepeatSmsPopup(
             Column(modifier = Modifier.fillMaxWidth()) {
                 Button(
                     onClick = { onSave(noteText, descriptionText, linkSuffix) },
+                    enabled = !isSaving,
                     colors = ButtonDefaults.buttonColors(containerColor = colors.accent, contentColor = Color.White),
                     shape = RoundedCornerShape(8.dp),
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)
-                        .pressBounce(0.96f)
+                        .pressBounce(0.96f, enabled = !isSaving)
                 ) {
-                    Text("Save", fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                    Text(if (isSaving) "Saving..." else "Save", fontSize = 15.sp, fontWeight = FontWeight.Medium)
                 }
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(
@@ -781,6 +844,7 @@ private fun MinimalRepeatSmsPopup(
                 ) {
                     OutlinedButton(
                         onClick = { showIgnoreDialog = true },
+                        enabled = !isSaving,
                         border = BorderStroke(0.8.dp, colors.borderMain),
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier
@@ -791,6 +855,7 @@ private fun MinimalRepeatSmsPopup(
                     }
                     OutlinedButton(
                         onClick = onCloseKeepSaved,
+                        enabled = !isSaving,
                         border = BorderStroke(0.8.dp, colors.borderMain),
                         shape = RoundedCornerShape(8.dp),
                         modifier = Modifier

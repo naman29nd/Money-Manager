@@ -143,7 +143,8 @@ class SettingsManager(context: Context) {
     }
 
     fun removeIgnoredSmsSource(suffix: String) {
-        val cleanDigits = suffix.filter { it.isDigit() }
+        val cleanDigits = suffix.filter { it.isDigit() }.takeLast(5)
+        if (cleanDigits.isEmpty()) return
         update { cur ->
             cur.copy(ignoredSmsSources = cur.ignoredSmsSources.filterNot { it.suffix == cleanDigits })
         }

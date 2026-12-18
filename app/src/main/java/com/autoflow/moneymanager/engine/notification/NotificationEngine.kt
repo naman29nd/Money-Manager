@@ -67,7 +67,7 @@ object NotificationEngine {
     ): Int {
         createNotificationChannel(context)
 
-        val notificationId = (System.currentTimeMillis() % 100000).toInt()
+        val notificationId = 1_000_000 + (System.currentTimeMillis() % 900_000L).toInt()
         val formattedAmount = formatCurrency(amount, account.currency)
 
         val typeText = if (type == TransactionType.INCOME) "Income Detected" else "Expense Detected"

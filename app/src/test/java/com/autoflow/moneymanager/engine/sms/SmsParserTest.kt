@@ -202,4 +202,48 @@ class SmsParserTest {
         assertNotNull(parsed)
         assertEquals(799.0, parsed!!.amount, 0.001)
     }
+
+    @Test
+    fun testBalanceNotCapturedWhenDebitAmountOmitsCurrency() {
+        val sms = "Debit of 500.00 from A/c XX1234. Avl Bal: Rs 15,200.00"
+        val parsed = SmsParser.parse(sms, "HDFCBK")
+
+        assertNotNull(parsed)
+        assertEquals(500.0, parsed!!.amount, 0.001)
+        assertEquals(TransactionType.EXPENSE, parsed.type)
+    }
+
+    @Test
+    fun testTransactionTypeWordBoundariesAndPriorities() {
+        val merchantCredited = SmsParser.parse(
+            "Rs. 500.00 debited from A/c XX1234. Merchant A/c has been credited.",
+            "HDFCBK"
+        )
+        assertNotNull(merchantCredited)
+        assertEquals(TransactionType.EXPENSE, merchantCredited!!.type)
+
+        val nonRefundable = SmsParser.parse(
+            "Paid Rs. 1,200.00 for non-refundable booking on Card XX1234.",
+            "HDFCBK"
+        )
+        assertNotNull(nonRefundable)
+        assertEquals(TransactionType.EXPENSE, nonRefundable!!.type)
+
+        val prepaidRefund = SmsParser.parse(
+            "Rs. 500.00 received for prepaid order cancellation.",
+            "HDFCBK"
+        )
+        assertNotNull(prepaidRefund)
+        assertEquals(TransactionType.INCOME, prepaidRefund!!.type)
+    }
+
+    @Test
+    fun testDisputeLinkValidForHoursNotDroppedAsOtp() {
+        val sms = "INR 499.00 debited from A/c XX1234 at ZOMATO. Raise dispute via link valid for 24 hrs."
+        val parsed = SmsParser.parse(sms, "HDFCBK")
+
+        assertNotNull(parsed)
+        assertEquals(499.0, parsed!!.amount, 0.001)
+        assertEquals(TransactionType.EXPENSE, parsed.type)
+    }
 }

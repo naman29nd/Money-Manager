@@ -48,6 +48,23 @@ class MultiSelectHelperTest {
         assertEquals(14, combined.get(Calendar.DAY_OF_MONTH))
         assertEquals(17, combined.get(Calendar.HOUR_OF_DAY))
         assertEquals(45, combined.get(Calendar.MINUTE))
+
+        // Regression: on the 31st of a long month, combining with Feb 15 must stay in February.
+        val feb15 = Calendar.getInstance().apply {
+            set(Calendar.DAY_OF_MONTH, 1)
+            set(2026, Calendar.FEBRUARY, 15, 10, 0, 0)
+        }.timeInMillis
+        val mar31 = Calendar.getInstance().apply {
+            set(Calendar.DAY_OF_MONTH, 1)
+            set(2026, Calendar.MARCH, 31, 9, 30, 0)
+        }.timeInMillis
+        val combinedShort = Calendar.getInstance().apply {
+            timeInMillis = MainViewModel.combineDateWithCurrentTime(feb15, mar31)
+        }
+        assertEquals(Calendar.FEBRUARY, combinedShort.get(Calendar.MONTH))
+        assertEquals(15, combinedShort.get(Calendar.DAY_OF_MONTH))
+        assertEquals(9, combinedShort.get(Calendar.HOUR_OF_DAY))
+        assertEquals(30, combinedShort.get(Calendar.MINUTE))
     }
 
     @Test

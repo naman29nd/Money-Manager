@@ -6,7 +6,7 @@ import java.util.regex.Pattern
 object SmsParser {
 
     private val OTP_PATTERN = Pattern.compile(
-        "\\b(is your otp|otp is|otp for|one[-\\s]?time[-\\s]?password|verification code|secret code|valid for\\s+\\d+)\\b",
+        "\\b(?:is your otp|otp is|otp for|one[-\\s]?time[-\\s]?password|verification code|secret code|(?<!link\\s)valid for\\s+\\d+\\s*(?:mins?|minutes?|secs?|seconds?))\\b",
         Pattern.CASE_INSENSITIVE
     )
 
@@ -16,12 +16,12 @@ object SmsParser {
     )
 
     private val STRICT_PROMO_PATTERN = Pattern.compile(
-        "\\b(pre-?approved|eligible for|apply now|use coupon|loan of|credit limit increased|click here to avail|congratulations!?)\\b",
+        "\\b(pre-?approved|eligible for|apply now|use coupon|credit limit increased|click here to avail)\\b",
         Pattern.CASE_INSENSITIVE
     )
 
     private val SOFT_PROMO_PATTERN = Pattern.compile(
-        "\\b(cashback up to|emi starting)\\b",
+        "\\b(cashback up to|emi starting|loan of|congratulations)\\b",
         Pattern.CASE_INSENSITIVE
     )
 
@@ -40,7 +40,12 @@ object SmsParser {
         Pattern.CASE_INSENSITIVE
     )
 
-    // Match amount patterns: prioritize explicit currency symbols (Rs., INR, ₹) before bare numbers
+    private val BALANCE_PREFIX_PATTERN = Regex(
+        "(?:\\b(?:avl|avail(?:able)?|bal(?:ance)?|limit)\\s*(?:bal(?:ance)?|limit)?\\s*(?:is|:)?\\s*)$",
+        RegexOption.IGNORE_CASE
+    )
+
+    // Match amount patterns: prioritize verb+amount before bare standalone currency fallback
     private val AMOUNT_PATTERNS = listOf(
         // e.g., "Rs. 450.00 debited" or "INR 899 spent" or "₹1,200.00 paid"
         Pattern.compile(
@@ -52,14 +57,14 @@ object SmsParser {
             "(?:debited|debit|credited|credit|spent|paid|used|withdrawn|sent|received|refunded|refund|deposit|transferred|transfer|towards|for)\\s+(?:for|with|of|by)?\\s*(?:Rs\\.?|INR|₹)\\s*([0-9,]+(?:\\.[0-9]{1,2})?)",
             Pattern.CASE_INSENSITIVE
         ),
-        // e.g., "Alert: INR 899.00 spent" or standalone currency amount
+        // Verb + bare amount without currency symbol (e.g. "Debit of 500.00", "debited by 320.0"), preferred over standalone currency fallback
         Pattern.compile(
-            "(?:Rs\\.?|INR|₹)\\s*([0-9,]+(?:\\.[0-9]{1,2})?)",
+            "(?<!\\b(?:bal|balance|limit|available|avl)\\s)(?:debited|debit|credited|credit|spent|paid|withdrawn|refunded|refund)\\s+(?:by|of|with)\\s+([0-9,]+\\.[0-9]{1,2}|[0-9]{1,6}(?:,[0-9]{2,3})+)(?!(?:st|nd|rd|th)\\b)",
             Pattern.CASE_INSENSITIVE
         ),
-        // Fallback for bare decimal/amount after clear verb (e.g. "debited by 320.0", avoiding ordinals like "2nd" or 4+ digit ints)
+        // e.g., "Alert: INR 899.00 spent" or standalone currency amount (exclude balance/limit amounts)
         Pattern.compile(
-            "(?:debited|credited|spent|paid|withdrawn)\\s+(?:by|of|with)\\s+([0-9,]+\\.[0-9]{1,2}|[0-9]{1,6}(?:,[0-9]{2,3})+)(?!(?:st|nd|rd|th)\\b)",
+            "(?<!(?:bal|balance|limit|available|avl)[:\\s]{1,3})(?:Rs\\.?|INR|₹)\\s*([0-9,]+(?:\\.[0-9]{1,2})?)",
             Pattern.CASE_INSENSITIVE
         )
     )
@@ -202,22 +207,23 @@ object SmsParser {
 
     private fun determineTransactionType(text: String): TransactionType? {
         val lower = text.lowercase()
-        // Distinguish payee-credited suffix ("; SHARMA KIRANA credited") from user-account credits.
-        val accountCredited = Regex(
-            "(?:your\\s+(?:a/c|acct|account|card)\\b[^;]{0,40}\\bis\\s+credited|has\\s+been\\s+credited|credited\\s+(?:to|in)\\s+(?:your|a/c|acct|account)|\\bcredit\\s+of\\b)"
+        val refundCheckText = lower.replace(Regex("\\bnon[-\\s]?refundable\\b"), "")
+        val hasRefund = Regex("\\brefund(?:ed|s)?\\b").containsMatchIn(refundCheckText)
+        // Distinguish payee-credited suffix ("; SHARMA KIRANA credited", "merchant a/c has been credited") from user-account credits.
+        val userAccountCredited = Regex(
+            "\\b(?:your\\s+(?:a/c|acct|account|card)\\b[^;.]{0,40}\\b(?:is|has\\s+been)\\s+credited|has\\s+been\\s+credited\\s+(?:to|in)\\s+your\\b|credited\\s+(?:to|in)\\s+your\\b|\\bcredit\\s+of\\b)"
         ).containsMatchIn(lower)
-        val hasExpenseVerb = lower.contains("debited") || lower.contains("debit of") ||
-            lower.contains("spent") || lower.contains("paid") || lower.contains("has been used") ||
-            lower.contains("was used") || lower.contains("used for") || lower.contains("withdrawn") ||
-            lower.contains("sent") || lower.contains("transferred to") || lower.contains("transfer to") ||
-            lower.contains("trf to") || lower.contains("deducted")
+        val hasExpenseVerb = Regex(
+            "\\b(?:debited|debit\\s+of|spent|paid|has\\s+been\\s+used|was\\s+used|used\\s+for|withdrawn|sent|transferred\\s+to|transfer\\s+to|trf\\s+to|deducted)\\b"
+        ).containsMatchIn(lower)
+        val hasIncomeVerb = Regex(
+            "\\b(?:credited|received|deposit|deposited)\\b"
+        ).containsMatchIn(lower)
 
         return when {
-            lower.contains("refund") || accountCredited -> TransactionType.INCOME
+            hasRefund -> TransactionType.INCOME
             hasExpenseVerb -> TransactionType.EXPENSE
-            lower.contains("credited") || lower.contains("received") || lower.contains("deposit") -> {
-                TransactionType.INCOME
-            }
+            userAccountCredited || hasIncomeVerb -> TransactionType.INCOME
             else -> null
         }
     }
@@ -225,7 +231,11 @@ object SmsParser {
     private fun extractAmount(text: String): Double? {
         for (pattern in AMOUNT_PATTERNS) {
             val matcher = pattern.matcher(text)
-            if (matcher.find()) {
+            while (matcher.find()) {
+                val prefix = text.substring(0, matcher.start())
+                if (BALANCE_PREFIX_PATTERN.containsMatchIn(prefix)) {
+                    continue
+                }
                 val amtStr = matcher.group(1)?.replace(",", "") ?: continue
                 val parsed = amtStr.toDoubleOrNull()
                 if (parsed != null && parsed > 0.0) {

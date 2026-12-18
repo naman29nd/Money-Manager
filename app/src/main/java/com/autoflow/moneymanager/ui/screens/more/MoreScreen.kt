@@ -1,13 +1,20 @@
 package com.autoflow.moneymanager.ui.screens.more
 
 import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.autoflow.moneymanager.engine.SmsPipelineProcessor
 import com.autoflow.moneymanager.engine.update.AppUpdater
@@ -114,6 +121,7 @@ import com.autoflow.moneymanager.data.local.entity.MerchantRuleEntity
 import com.autoflow.moneymanager.data.local.entity.TransactionType
 import com.autoflow.moneymanager.ui.components.CategoryManagerContent
 import com.autoflow.moneymanager.ui.screens.entry.evaluateMathExpression
+import com.autoflow.moneymanager.ui.screens.entry.formatCalcResult
 import com.autoflow.moneymanager.ui.screens.trans.BudgetSettingDialog
 import com.autoflow.moneymanager.ui.theme.LocalMoneyColors
 import com.autoflow.moneymanager.ui.theme.MoneyMotion
@@ -751,10 +759,7 @@ private fun CalcBoxSubPage(
                                 expr = when (key) {
                                     "AC" -> ""
                                     "⌫" -> if (expr.isNotEmpty()) expr.dropLast(1) else ""
-                                    "=" -> evalResult?.let {
-                                        if (it == it.toLong().toDouble()) it.toLong().toString()
-                                        else String.format(Locale.US, "%.2f", it)
-                                    } ?: expr
+                                    "=" -> evalResult?.let { formatCalcResult(it) } ?: expr
                                     "÷" -> "$expr/"
                                     "×" -> "$expr*"
                                     else -> expr + key
@@ -795,6 +800,32 @@ private fun SmsRulesSubPage(
     var notifGranted by remember { mutableStateOf(hasNotificationPermission(context)) }
     var overlayGranted by remember { mutableStateOf(hasOverlayPermission(context)) }
 
+    val activity = remember(context) { context.findActivity() }
+    val permPrefs = remember(context) { context.getSharedPreferences("autoflow_perm_hints", Context.MODE_PRIVATE) }
+    var lastPermLaunchKind by remember { mutableStateOf<String?>(null) }
+    var lastPermLaunchMs by remember { mutableStateOf(0L) }
+
+    fun openAppDetails(hint: String) {
+        val intent = Intent(
+            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.parse("package:${context.packageName}")
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        runCatching { context.startActivity(intent) }
+        Toast.makeText(context, hint, Toast.LENGTH_LONG).show()
+    }
+
+    fun canShowSmsRationale(): Boolean {
+        val act = activity ?: return false
+        return ActivityCompat.shouldShowRequestPermissionRationale(act, Manifest.permission.RECEIVE_SMS) ||
+            ActivityCompat.shouldShowRequestPermissionRationale(act, Manifest.permission.READ_SMS)
+    }
+
+    fun canShowNotifRationale(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
+        val act = activity ?: return false
+        return ActivityCompat.shouldShowRequestPermissionRationale(act, Manifest.permission.POST_NOTIFICATIONS)
+    }
+
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -810,8 +841,16 @@ private fun SmsRulesSubPage(
     val permLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
+        val elapsed = SystemClock.elapsedRealtime() - lastPermLaunchMs
+        val kind = lastPermLaunchKind
+        lastPermLaunchKind = null
         smsGranted = hasSmsPermissions(context)
         notifGranted = hasNotificationPermission(context)
+        if (kind == "SMS" && !smsGranted && !canShowSmsRationale() && elapsed < 350L) {
+            openAppDetails("Enable SMS permission in App Info → Permissions")
+        } else if (kind == "NOTIF" && !notifGranted && !canShowNotifRationale() && elapsed < 350L) {
+            openAppDetails("Enable Notifications in App Info → Permissions")
+        }
     }
 
     var showTestDialog by remember { mutableStateOf(false) }
@@ -850,7 +889,17 @@ private fun SmsRulesSubPage(
                     value = if (smsGranted) "Granted" else "Tap to Grant",
                     titleColor = if (smsGranted) colors.textPrimary else colors.expenseColor,
                     onClick = {
-                        permLauncher.launch(arrayOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.READ_SMS))
+                        if (!smsGranted) {
+                            val requestedBefore = permPrefs.getBoolean("requested_sms", false)
+                            if (requestedBefore && !canShowSmsRationale()) {
+                                openAppDetails("Enable SMS permission in App Info → Permissions")
+                            } else {
+                                permPrefs.edit().putBoolean("requested_sms", true).apply()
+                                lastPermLaunchKind = "SMS"
+                                lastPermLaunchMs = SystemClock.elapsedRealtime()
+                                permLauncher.launch(arrayOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.READ_SMS))
+                            }
+                        }
                     }
                 )
                 SettingRow(
@@ -858,10 +907,16 @@ private fun SmsRulesSubPage(
                     value = if (notifGranted) "Granted" else "Tap to Grant",
                     titleColor = if (notifGranted) colors.textPrimary else colors.expenseColor,
                     onClick = {
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-                        ) {
-                            permLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !notifGranted) {
+                            val requestedBefore = permPrefs.getBoolean("requested_notif", false)
+                            if (requestedBefore && !canShowNotifRationale()) {
+                                openAppDetails("Enable Notifications in App Info → Permissions")
+                            } else {
+                                permPrefs.edit().putBoolean("requested_notif", true).apply()
+                                lastPermLaunchKind = "NOTIF"
+                                lastPermLaunchMs = SystemClock.elapsedRealtime()
+                                permLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+                            }
                         }
                     }
                 )
@@ -1847,4 +1902,10 @@ private fun SettingToggleRow(
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
     HorizontalDivider(thickness = 0.5.dp, color = colors.borderSub)
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }

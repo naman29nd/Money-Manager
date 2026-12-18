@@ -48,10 +48,15 @@ private class AccountsRemoteFactory(
     private val appWidgetId: Int
 ) : RemoteViewsService.RemoteViewsFactory {
 
-    private var rows: List<AccountEntity> = emptyList()
-    private var config = WidgetConfig()
-    private var settings = AppSettings()
-    private var palette = MoneyWidgetUpdater.resolvePalette(config, settings)
+    private data class Snapshot(
+        val rows: List<AccountEntity> = emptyList(),
+        val config: WidgetConfig = WidgetConfig(),
+        val settings: AppSettings = AppSettings(),
+        val palette: WidgetPalette = MoneyWidgetUpdater.resolvePalette(config, settings)
+    )
+
+    @Volatile
+    private var snapshot = Snapshot()
 
     override fun onCreate() {
         // Android invokes onDataSetChanged() on a background binder thread immediately after onCreate().
@@ -59,43 +64,45 @@ private class AccountsRemoteFactory(
 
     override fun onDataSetChanged() {
         val app = context.applicationContext as? MoneyManagerApp
-        settings = (app?.settingsManager ?: SettingsManager(context)).settings.value
-        config = WidgetConfigPrefs.load(context, appWidgetId)
-        palette = MoneyWidgetUpdater.resolvePalette(config, settings)
+        val settings = (app?.settingsManager ?: SettingsManager(context)).settings.value
+        val config = WidgetConfigPrefs.load(context, appWidgetId)
+        val palette = MoneyWidgetUpdater.resolvePalette(config, settings)
         val repo = app?.repository ?: MoneyRepository(MoneyManagerDatabase.getDatabase(context))
 
         val all = runBlocking { repo.getAllAccountsList() }
-        rows = if (config.selectedAccountIds.isNotEmpty()) {
+        val rows = if (config.selectedAccountIds.isNotEmpty()) {
             all.filter { it.id in config.selectedAccountIds }
         } else {
             all.filter { !it.isHidden }.take(10)
         }
+        snapshot = Snapshot(rows = rows, config = config, settings = settings, palette = palette)
     }
 
     override fun onDestroy() {
-        rows = emptyList()
+        snapshot = Snapshot()
     }
 
-    override fun getCount(): Int = rows.size
+    override fun getCount(): Int = snapshot.rows.size
 
     override fun getViewAt(position: Int): RemoteViews {
-        val acc = rows.getOrNull(position) ?: return RemoteViews(context.packageName, R.layout.widget_account_row)
+        val snap = snapshot
+        val acc = snap.rows.getOrNull(position) ?: return RemoteViews(context.packageName, R.layout.widget_account_row)
         val balColor = when {
-            acc.balance < 0.0 -> palette.expenseText
-            acc.type == AccountType.CARD && acc.balance == 0.0 -> palette.secondaryText
-            else -> palette.incomeText
+            acc.balance < 0.0 -> snap.palette.expenseText
+            acc.type == AccountType.CARD && acc.balance == 0.0 -> snap.palette.secondaryText
+            else -> snap.palette.incomeText
         }
         val fillIn = Intent().apply {
             putExtra(MainActivity.EXTRA_WIDGET_ACCOUNT_ID, acc.id)
         }
         return RemoteViews(context.packageName, R.layout.widget_account_row).apply {
             setTextViewText(R.id.row_name, acc.name)
-            setTextColor(R.id.row_name, palette.primaryText)
+            setTextColor(R.id.row_name, snap.palette.primaryText)
             setTextViewText(R.id.row_group, acc.groupName.ifBlank { acc.type.defaultGroupName })
-            setTextColor(R.id.row_group, palette.secondaryText)
+            setTextColor(R.id.row_group, snap.palette.secondaryText)
             setTextViewText(
                 R.id.row_balance,
-                WidgetDateHelper.formatWidgetAmount(acc.balance, settings, config.hideBalances)
+                WidgetDateHelper.formatWidgetAmount(acc.balance, snap.settings, snap.config.hideBalances)
             )
             setTextColor(R.id.row_balance, balColor)
             setOnClickFillInIntent(R.id.row_root, fillIn)
@@ -104,7 +111,7 @@ private class AccountsRemoteFactory(
 
     override fun getLoadingView(): RemoteViews? = null
     override fun getViewTypeCount(): Int = 1
-    override fun getItemId(position: Int): Long = rows.getOrNull(position)?.id ?: position.toLong()
+    override fun getItemId(position: Int): Long = snapshot.rows.getOrNull(position)?.id ?: position.toLong()
     override fun hasStableIds(): Boolean = true
 }
 
@@ -113,11 +120,18 @@ private class RecentTransactionsRemoteFactory(
     private val appWidgetId: Int
 ) : RemoteViewsService.RemoteViewsFactory {
 
-    private var rows: List<TransactionWithDetails> = emptyList()
-    private var config = WidgetConfig()
-    private var settings = AppSettings()
-    private var palette = MoneyWidgetUpdater.resolvePalette(config, settings)
-    private val dateFmt = SimpleDateFormat("dd/MM", Locale.ENGLISH)
+    private data class Snapshot(
+        val rows: List<TransactionWithDetails> = emptyList(),
+        val config: WidgetConfig = WidgetConfig(),
+        val settings: AppSettings = AppSettings(),
+        val palette: WidgetPalette = MoneyWidgetUpdater.resolvePalette(config, settings)
+    )
+
+    @Volatile
+    private var snapshot = Snapshot()
+    private val dateFmt = object : ThreadLocal<SimpleDateFormat>() {
+        override fun initialValue(): SimpleDateFormat = SimpleDateFormat("dd/MM", Locale.ENGLISH)
+    }
 
     override fun onCreate() {
         // Android invokes onDataSetChanged() on a background binder thread immediately after onCreate().
@@ -125,51 +139,53 @@ private class RecentTransactionsRemoteFactory(
 
     override fun onDataSetChanged() {
         val app = context.applicationContext as? MoneyManagerApp
-        settings = (app?.settingsManager ?: SettingsManager(context)).settings.value
-        config = WidgetConfigPrefs.load(context, appWidgetId)
-        palette = MoneyWidgetUpdater.resolvePalette(config, settings)
+        val settings = (app?.settingsManager ?: SettingsManager(context)).settings.value
+        val config = WidgetConfigPrefs.load(context, appWidgetId)
+        val palette = MoneyWidgetUpdater.resolvePalette(config, settings)
         val repo = app?.repository ?: MoneyRepository(MoneyManagerDatabase.getDatabase(context))
 
-        rows = runBlocking {
+        val rows = runBlocking {
             if (config.cashOnlyFeed) {
                 repo.getRecentConfirmedCashTransactions(10)
             } else {
                 repo.getRecentConfirmedTransactions(10)
             }
         }
+        snapshot = Snapshot(rows = rows, config = config, settings = settings, palette = palette)
     }
 
     override fun onDestroy() {
-        rows = emptyList()
+        snapshot = Snapshot()
     }
 
-    override fun getCount(): Int = rows.size
+    override fun getCount(): Int = snapshot.rows.size
 
     override fun getViewAt(position: Int): RemoteViews {
-        val item = rows.getOrNull(position) ?: return RemoteViews(context.packageName, R.layout.widget_recent_row)
+        val snap = snapshot
+        val item = snap.rows.getOrNull(position) ?: return RemoteViews(context.packageName, R.layout.widget_recent_row)
         val tx = item.transaction
         val title = tx.note.ifBlank {
             tx.payee.ifBlank { item.category?.name ?: "Entry" }
         }
         val catName = item.category?.name ?: if (tx.type == TransactionType.TRANSFER) "Transfer" else "Entry"
         val accName = item.account?.name ?: "Account"
-        val dateText = dateFmt.format(Date(tx.timestamp))
+        val dateText = dateFmt.get()?.format(Date(tx.timestamp)).orEmpty()
         val amtColor = when (tx.type) {
-            TransactionType.INCOME -> palette.incomeText
-            TransactionType.EXPENSE -> palette.expenseText
-            TransactionType.TRANSFER -> palette.primaryText
+            TransactionType.INCOME -> snap.palette.incomeText
+            TransactionType.EXPENSE -> snap.palette.expenseText
+            TransactionType.TRANSFER -> snap.palette.primaryText
         }
         val fillIn = Intent().apply {
             putExtra(MainActivity.EXTRA_WIDGET_TX_ID, tx.id)
         }
         return RemoteViews(context.packageName, R.layout.widget_recent_row).apply {
             setTextViewText(R.id.row_title, title)
-            setTextColor(R.id.row_title, palette.primaryText)
+            setTextColor(R.id.row_title, snap.palette.primaryText)
             setTextViewText(R.id.row_subtitle, "$catName • $accName • $dateText")
-            setTextColor(R.id.row_subtitle, palette.secondaryText)
+            setTextColor(R.id.row_subtitle, snap.palette.secondaryText)
             setTextViewText(
                 R.id.row_amount,
-                WidgetDateHelper.formatWidgetAmount(tx.amount, settings, config.hideBalances)
+                WidgetDateHelper.formatWidgetAmount(tx.amount, snap.settings, snap.config.hideBalances)
             )
             setTextColor(R.id.row_amount, amtColor)
             setOnClickFillInIntent(R.id.row_root, fillIn)
@@ -178,6 +194,6 @@ private class RecentTransactionsRemoteFactory(
 
     override fun getLoadingView(): RemoteViews? = null
     override fun getViewTypeCount(): Int = 1
-    override fun getItemId(position: Int): Long = rows.getOrNull(position)?.transaction?.id ?: position.toLong()
+    override fun getItemId(position: Int): Long = snapshot.rows.getOrNull(position)?.transaction?.id ?: position.toLong()
     override fun hasStableIds(): Boolean = true
 }

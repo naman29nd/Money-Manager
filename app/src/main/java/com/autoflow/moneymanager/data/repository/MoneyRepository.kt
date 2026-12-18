@@ -253,12 +253,7 @@ class MoneyRepository(
                 id
             }
 
-            if (transaction.tags.isNotBlank()) {
-                transaction.tags.split(",").map { it.trim() }.filter { it.isNotBlank() }.forEach { tagName ->
-                    val existing = tagDao.getAllTags().firstOrNull { it.name.equals(tagName, ignoreCase = true) }
-                    if (existing == null) tagDao.insert(TagEntity(name = tagName))
-                }
-            }
+            persistNewTags(transaction.tags)
             firstId
         }.also { onDataChanged() }
     }
@@ -291,12 +286,7 @@ class MoneyRepository(
                 applyBalanceImpact(othersTx, multiplier = 1.0)
             }
 
-            if (myTx.tags.isNotBlank()) {
-                myTx.tags.split(",").map { it.trim() }.filter { it.isNotBlank() }.forEach { tagName ->
-                    val existing = tagDao.getAllTags().firstOrNull { it.name.equals(tagName, ignoreCase = true) }
-                    if (existing == null) tagDao.insert(TagEntity(name = tagName))
-                }
-            }
+            persistNewTags(myTx.tags)
         }
         onDataChanged()
     }
@@ -318,6 +308,7 @@ class MoneyRepository(
                     applyBalanceImpact(newTx, multiplier = 1.0)
                 }
             }
+            persistNewTags(newTx.tags)
         }
         onDataChanged()
     }
@@ -328,13 +319,18 @@ class MoneyRepository(
     }
 
     suspend fun deleteTransaction(transaction: TransactionEntity) {
-        db.withTransaction {
-            if (transaction.isConfirmed) {
-                applyBalanceImpact(transaction, multiplier = -1.0)
+        val deleted = db.withTransaction {
+            val current = transactionDao.getTransactionById(transaction.id)?.transaction
+                ?: return@withTransaction 0
+            val count = transactionDao.deleteById(current.id)
+            if (count > 0 && current.isConfirmed) {
+                applyBalanceImpact(current, multiplier = -1.0)
             }
-            transactionDao.delete(transaction)
+            count
         }
-        onDataChanged()
+        if (deleted > 0) {
+            onDataChanged()
+        }
     }
 
     suspend fun deleteTransactionsByIds(ids: List<Long>) {
@@ -488,7 +484,23 @@ class MoneyRepository(
 
     suspend fun deleteNote(id: Long) = noteDao.deleteById(id)
 
-    suspend fun insertTag(name: String): Long = tagDao.insert(TagEntity(name = name.trim()))
+    private suspend fun persistNewTags(rawTags: String) {
+        if (rawTags.isBlank()) return
+        val existingNames = tagDao.getAllTags().map { it.name.lowercase() }.toMutableSet()
+        rawTags.split(",").map { it.trim() }.filter { it.isNotBlank() }.forEach { tagName ->
+            if (existingNames.add(tagName.lowercase())) {
+                tagDao.insert(TagEntity(name = tagName))
+            }
+        }
+    }
+
+    suspend fun insertTag(name: String): Long {
+        val trimmed = name.trim()
+        if (trimmed.isBlank()) return -1L
+        val existing = tagDao.getAllTags().firstOrNull { it.name.equals(trimmed, ignoreCase = true) }
+        if (existing != null) return existing.id
+        return tagDao.insert(TagEntity(name = trimmed))
+    }
 
     suspend fun deleteTag(id: Long) = tagDao.deleteById(id)
 

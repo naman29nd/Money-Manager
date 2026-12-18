@@ -394,6 +394,14 @@ fun MoneyManagerRoot(
             StatsPeriodMode.WEEKLY -> statsWeekOffset
         }
     }
+    val statsActiveYear = remember(statsPeriodMode, selectedMonthCal, statsWeekOffset, settings.weekStartDay) {
+        if (statsPeriodMode == StatsPeriodMode.WEEKLY) {
+            val (weekStartMs, _) = MainViewModel.getWeekBounds(statsWeekOffset, settings.weekStartDay)
+            Calendar.getInstance().apply { timeInMillis = weekStartMs }.get(Calendar.YEAR)
+        } else {
+            selectedMonthCal.get(Calendar.YEAR)
+        }
+    }
 
     fun triggerExcelExport() {
         scope.launch {
@@ -640,7 +648,7 @@ fun MoneyManagerRoot(
                         totalExpense = statsTotalExpense,
                         breakdown = statsBreakdown,
                         allTransactions = allTransactions,
-                        selectedYear = selectedMonthCal.get(Calendar.YEAR),
+                        selectedYear = statsActiveYear,
                         settings = settings,
                         onPrevPeriod = viewModel::previousPeriod,
                         onNextPeriod = viewModel::nextPeriod,
@@ -764,7 +772,19 @@ fun MoneyManagerRoot(
 
     if (showMultiDeleteConfirm && multiSelectIds.isNotEmpty()) {
         val selectedItems = allTransactions.filter { it.transaction.id in multiSelectIds }
-        val selectedSum = selectedItems.sumOf { it.transaction.amount }
+        val incomeSum = selectedItems.filter { it.transaction.type == TransactionType.INCOME }.sumOf { it.transaction.amount }
+        val expenseSum = selectedItems.filter { it.transaction.type == TransactionType.EXPENSE }.sumOf { it.transaction.amount }
+        val transferSum = selectedItems.filter { it.transaction.type == TransactionType.TRANSFER }.sumOf { it.transaction.amount }
+        val transferFeeSum = selectedItems.filter { it.transaction.type == TransactionType.TRANSFER }.sumOf { it.transaction.feeAmount }
+        val summaryParts = buildList {
+            if (incomeSum > 0.0) add("Income ${MainViewModel.formatMoney(incomeSum, settings)}")
+            if (expenseSum > 0.0) add("Expense ${MainViewModel.formatMoney(expenseSum, settings)}")
+            if (transferSum > 0.0 || transferFeeSum > 0.0) {
+                val feePart = if (transferFeeSum > 0.0) " + Fee ${MainViewModel.formatMoney(transferFeeSum, settings)}" else ""
+                add("Transfer ${MainViewModel.formatMoney(transferSum, settings)}$feePart")
+            }
+        }
+        val summaryText = if (summaryParts.isNotEmpty()) " (${summaryParts.joinToString(", ")})" else ""
         val count = multiSelectIds.size
         AlertDialog(
             onDismissRequest = { showMultiDeleteConfirm = false },
@@ -779,7 +799,7 @@ fun MoneyManagerRoot(
             },
             text = {
                 Text(
-                    text = "Are you sure you want to delete the selected $count entr${if (count == 1) "y" else "ies"} (${MainViewModel.formatMoney(selectedSum, settings)})? Account balances will be updated automatically."
+                    text = "Are you sure you want to delete the selected $count entr${if (count == 1) "y" else "ies"}$summaryText? Account balances will be updated automatically."
                 )
             },
             confirmButton = {

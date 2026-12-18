@@ -143,4 +143,31 @@ object MoneyWidgetUpdater {
             mgr.notifyAppWidgetViewDataChanged(recentIds, R.id.widget_list_view)
         }
     }
+
+    suspend fun refreshAllSuspend(context: Context) {
+        val appCtx = context.applicationContext
+        val mgr = AppWidgetManager.getInstance(appCtx) ?: return
+
+        val quickIds = mgr.getAppWidgetIds(ComponentName(appCtx, QuickAddWidgetProvider::class.java))
+        if (quickIds.isNotEmpty()) {
+            QuickAddWidgetProvider.updateWidgets(appCtx, mgr, quickIds)
+        }
+
+        val pulseIds = mgr.getAppWidgetIds(ComponentName(appCtx, PulseSummaryWidgetProvider::class.java))
+        if (pulseIds.isNotEmpty()) {
+            PulseSummaryWidgetProvider.updateWidgetsSuspend(appCtx, mgr, pulseIds)
+        }
+
+        val accIds = mgr.getAppWidgetIds(ComponentName(appCtx, AccountsWidgetProvider::class.java))
+        if (accIds.isNotEmpty()) {
+            AccountsWidgetProvider.updateWidgetsSuspend(appCtx, mgr, accIds)
+            mgr.notifyAppWidgetViewDataChanged(accIds, R.id.widget_list_view)
+        }
+
+        val recentIds = mgr.getAppWidgetIds(ComponentName(appCtx, RecentFeedWidgetProvider::class.java))
+        if (recentIds.isNotEmpty()) {
+            RecentFeedWidgetProvider.updateWidgetsSuspend(appCtx, mgr, recentIds)
+            mgr.notifyAppWidgetViewDataChanged(recentIds, R.id.widget_list_view)
+        }
+    }
 }

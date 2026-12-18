@@ -656,15 +656,25 @@ private fun StatsCategoryDetailScreen(
 ) {
     val colors = LocalMoneyColors.current
 
-    val monthlyTotals = remember(allTransactions, category.id, selectedYear, selectedType) {
+    val monthlyTotals = remember(allTransactions, category.id, selectedYear, selectedType, settings.monthStartDay) {
         val buckets = DoubleArray(12)
-        val cal = Calendar.getInstance()
+        val monthBounds = List(12) { m ->
+            val mc = Calendar.getInstance().apply {
+                set(Calendar.YEAR, selectedYear)
+                set(Calendar.MONTH, m)
+                set(Calendar.DAY_OF_MONTH, 1)
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            MainViewModel.getBillingPeriodBounds(mc, settings.monthStartDay)
+        }
         allTransactions.forEach { item ->
             val tx = item.transaction
             if (tx.isConfirmed && tx.type == selectedType && tx.categoryId == category.id) {
-                cal.timeInMillis = tx.timestamp
-                if (cal.get(Calendar.YEAR) == selectedYear) {
-                    val m = cal.get(Calendar.MONTH).coerceIn(0, 11)
+                val m = monthBounds.indexOfFirst { (s, e) -> tx.timestamp in s..e }
+                if (m in 0..11) {
                     buckets[m] += tx.amount
                 }
             }
