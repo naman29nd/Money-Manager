@@ -86,6 +86,7 @@ import com.autoflow.moneymanager.ui.theme.PeriodSlideKey
 import com.autoflow.moneymanager.ui.theme.SlidingTabUnderline
 import com.autoflow.moneymanager.ui.theme.pressBounce
 import com.autoflow.moneymanager.ui.theme.rememberActiveSnapshot
+import com.autoflow.moneymanager.ui.components.CommaAmountVisualTransformation
 import com.autoflow.moneymanager.ui.viewmodel.MainViewModel
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -272,19 +273,19 @@ fun AccountsScreen(
                     ) {
                         SummaryStatCell(
                             label = "Assets",
-                            amountText = MainViewModel.formatPlainAmount(assetsTotal, settings.decimalPlaces),
+                            amountText = MainViewModel.formatPlainAmount(assetsTotal, settings),
                             valueColor = colors.incomeColor,
                             modifier = Modifier.weight(1f)
                         )
                         SummaryStatCell(
                             label = "Liabilities",
-                            amountText = MainViewModel.formatPlainAmount(liabilitiesTotal, settings.decimalPlaces),
+                            amountText = MainViewModel.formatPlainAmount(liabilitiesTotal, settings),
                             valueColor = colors.expenseColor,
                             modifier = Modifier.weight(1f)
                         )
                         SummaryStatCell(
                             label = "Total",
-                            amountText = MainViewModel.formatPlainAmount(netWorth, settings.decimalPlaces),
+                            amountText = MainViewModel.formatPlainAmount(netWorth, settings),
                             valueColor = colors.textPrimary,
                             modifier = Modifier.weight(1f)
                         )
@@ -589,10 +590,10 @@ private fun AccountDetailView(
                             .padding(vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        SummaryStatCell("Deposit", MainViewModel.formatPlainAmount(snapDeposit, settings.decimalPlaces), colors.incomeColor, Modifier.weight(1f))
-                        SummaryStatCell("Withdrawal", MainViewModel.formatPlainAmount(snapWithdrawal, settings.decimalPlaces), colors.expenseColor, Modifier.weight(1f))
-                        SummaryStatCell("Total", MainViewModel.formatPlainAmount(snapDeposit - snapWithdrawal, settings.decimalPlaces), colors.textPrimary, Modifier.weight(1f))
-                        SummaryStatCell("Balance", MainViewModel.formatPlainAmount(snapBalance, settings.decimalPlaces), colors.textMedium, Modifier.weight(1f))
+                        SummaryStatCell("Deposit", MainViewModel.formatPlainAmount(snapDeposit, settings), colors.incomeColor, Modifier.weight(1f))
+                        SummaryStatCell("Withdrawal", MainViewModel.formatPlainAmount(snapWithdrawal, settings), colors.expenseColor, Modifier.weight(1f))
+                        SummaryStatCell("Total", MainViewModel.formatPlainAmount(snapDeposit - snapWithdrawal, settings), colors.textPrimary, Modifier.weight(1f))
+                        SummaryStatCell("Balance", MainViewModel.formatPlainAmount(snapBalance, settings), colors.textMedium, Modifier.weight(1f))
                     }
                     HorizontalDivider(thickness = 0.5.dp, color = colors.borderMain)
 
@@ -774,7 +775,8 @@ fun AccountEditorDialog(
                     value = amountText,
                     onValueChange = { amountText = it },
                     label = { Text("Amount (${settings.currencySymbol})") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    visualTransformation = CommaAmountVisualTransformation(settings.currencyIso),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )

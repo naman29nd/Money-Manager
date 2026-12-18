@@ -46,12 +46,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.Backspace
+import androidx.compose.material.icons.automirrored.outlined.CallSplit
 import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Calculate
 import androidx.compose.material.icons.outlined.Close
@@ -94,11 +97,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.autoflow.moneymanager.data.repository.ExpenseSplitSpec
 import com.autoflow.moneymanager.data.local.AppSettings
 import com.autoflow.moneymanager.data.local.CurrencyOption
 import com.autoflow.moneymanager.data.local.SUPPORTED_CURRENCIES
@@ -108,7 +113,10 @@ import com.autoflow.moneymanager.data.local.entity.TagEntity
 import com.autoflow.moneymanager.data.local.entity.TransactionEntity
 import com.autoflow.moneymanager.data.local.entity.TransactionType
 import com.autoflow.moneymanager.data.local.entity.TransactionWithDetails
+import com.autoflow.moneymanager.ui.components.CommaAmountVisualTransformation
+import com.autoflow.moneymanager.ui.components.InEntryCategoryManagerDialog
 import com.autoflow.moneymanager.ui.components.SmsIgnoreOptionsDialog
+import com.autoflow.moneymanager.util.AmountFormatter
 import com.autoflow.moneymanager.ui.theme.KeypadHeaderBlack
 import com.autoflow.moneymanager.ui.theme.LocalMoneyColors
 import com.autoflow.moneymanager.ui.theme.MoneyMotion
@@ -139,7 +147,10 @@ fun TransactionEntryScreen(
     recentNotes: List<String>,
     settings: AppSettings,
     onSelectCurrency: (CurrencyOption) -> Unit,
-    onAddCategory: (name: String, icon: String, type: TransactionType, parentId: Long?) -> Unit,
+    onAddCategory: (name: String, icon: String, type: TransactionType, parentId: Long?, colorHex: Long) -> Unit,
+    onUpdateCategory: (CategoryEntity) -> Unit = {},
+    onReorderCategories: (List<CategoryEntity>) -> Unit = {},
+    onDeleteCategory: (CategoryEntity) -> Unit = {},
     onAddTag: (String) -> Unit,
     onSave: (
         existingTx: TransactionEntity?,
@@ -157,7 +168,8 @@ fun TransactionEntryScreen(
         repeatType: String,
         installmentMonths: Int,
         isBookmarked: Boolean,
-        timestamp: Long
+        timestamp: Long,
+        splitSpec: ExpenseSplitSpec?
     ) -> Unit,
     onDelete: (TransactionEntity) -> Unit,
     onDuplicate: (TransactionWithDetails) -> Unit,
@@ -250,12 +262,25 @@ fun TransactionEntryScreen(
     }
     var linkSuffixChecked by remember { mutableStateOf(true) }
     var isCalculatorMode by remember { mutableStateOf(false) }
-    var activeParentForSub by remember { mutableStateOf<CategoryEntity?>(null) }
+    var activeParentForSubId by remember { mutableStateOf<Long?>(null) }
+    val activeParentForSub = remember(categories, activeParentForSubId) {
+        activeParentForSubId?.let { pid -> categories.firstOrNull { it.id == pid } }
+    }
+
+    // Expense Split state: personal share in main category + remaining spent on Friends / Family / Others
+    var splitEnabled by remember { mutableStateOf(false) }
+    var splitPeopleCount by remember { mutableIntStateOf(2) }
+    var splitAutoSync by remember { mutableStateOf(true) }
+    var splitMyAmountExpr by remember { mutableStateOf("") }
+    var splitOthersCategoryId by remember { mutableStateOf<Long?>(null) }
+    var splitOthersSubcategory by remember { mutableStateOf<String?>(null) }
+    var splitOthersNote by remember { mutableStateOf("") }
+    var showOthersCategoryPicker by remember { mutableStateOf(false) }
 
     var showRepeatDialog by remember { mutableStateOf(false) }
     var showTagDialog by remember { mutableStateOf(false) }
     var showCurrencyDialog by remember { mutableStateOf(false) }
-    var showQuickAddCatDialog by remember { mutableStateOf(false) }
+    var showCategoryManagerDialog by remember { mutableStateOf(false) }
     var showSmsIgnoreDialog by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
@@ -296,6 +321,39 @@ fun TransactionEntryScreen(
     val currentAccount = accounts.firstOrNull { it.id == selectedAccountId }
     val currentToAccount = accounts.firstOrNull { it.id == selectedToAccountId }
 
+    val expenseCategories = remember(categories) {
+        categories.filter { it.type == TransactionType.EXPENSE && it.parentId == null }
+    }
+
+    LaunchedEffect(splitEnabled, splitPeopleCount, amountExpr, splitAutoSync, txType) {
+        if (splitEnabled && txType == TransactionType.EXPENSE && splitAutoSync) {
+            val total = evaluateMathExpression(amountExpr) ?: 0.0
+            if (total > 0.0) {
+                val (mine, _) = MainViewModel.computeEqualSplit(total, splitPeopleCount)
+                splitMyAmountExpr = if (mine == mine.toLong().toDouble()) {
+                    mine.toLong().toString()
+                } else {
+                    String.format(Locale.US, "%.2f", mine)
+                }
+            } else {
+                splitMyAmountExpr = ""
+            }
+        }
+    }
+
+    LaunchedEffect(splitEnabled, expenseCategories, selectedCategoryId) {
+        if (splitEnabled && splitOthersCategoryId == null && expenseCategories.isNotEmpty()) {
+            val preferred = expenseCategories.firstOrNull { cat ->
+                val lower = cat.name.lowercase()
+                cat.id != selectedCategoryId && (
+                    "friend" in lower || "family" in lower || "given" in lower || "gift" in lower || "social" in lower
+                )
+            } ?: expenseCategories.firstOrNull { it.id != selectedCategoryId }
+                ?: expenseCategories.first()
+            splitOthersCategoryId = preferred.id
+        }
+    }
+
     fun triggerSave(keepAdding: Boolean) {
         val parsedAmount = evaluateMathExpression(amountExpr) ?: 0.0
         val parsedFee = evaluateMathExpression(feeExpr) ?: 0.0
@@ -323,6 +381,23 @@ fun TransactionEntryScreen(
             return
         }
 
+        val resolvedSplit: ExpenseSplitSpec? = if (splitEnabled && txType == TransactionType.EXPENSE) {
+            val myAmt = splitMyAmountExpr.toDoubleOrNull() ?: 0.0
+            val othersAmt = Math.round((parsedAmount - myAmt) * 100.0) / 100.0
+            if (myAmt <= 0.0 || othersAmt <= 0.0) {
+                errorMessage = "Split amounts must each be greater than 0 and sum to ${AmountFormatter.formatMoney(parsedAmount, settings)}."
+                return
+            }
+            val othersCat = splitOthersCategoryId ?: expenseCategories.firstOrNull { it.id != catId }?.id ?: catId
+            ExpenseSplitSpec(
+                myAmount = myAmt,
+                othersAmount = othersAmt,
+                othersCategoryId = othersCat,
+                othersSubcategoryName = splitOthersSubcategory,
+                othersNote = splitOthersNote
+            )
+        } else null
+
         if (isSmsReview && !smsSuffixToLink.isNullOrBlank() && linkSuffixChecked) {
             onLinkSuffixToAccount?.invoke(accId, smsSuffixToLink)
         }
@@ -343,7 +418,8 @@ fun TransactionEntryScreen(
             repeatType,
             installmentMonths,
             isBookmarked,
-            timestampMs
+            timestampMs,
+            resolvedSplit
         )
 
         if (keepAdding) {
@@ -353,6 +429,9 @@ fun TransactionEntryScreen(
             description = ""
             selectedTags = emptySet()
             photoUri = null
+            splitEnabled = false
+            splitMyAmountExpr = ""
+            splitOthersNote = ""
             activeField = EntryFieldFocus.AMOUNT
         } else {
             onDismiss()
@@ -530,6 +609,9 @@ fun TransactionEntryScreen(
                                 .background(colors.surfaceBg)
                                 .clickable {
                                     txType = typeOption
+                                    if (typeOption != TransactionType.EXPENSE) {
+                                        splitEnabled = false
+                                    }
                                     if (typeOption != TransactionType.TRANSFER) {
                                         val validCats = categories.filter { it.type == typeOption && it.parentId == null }
                                         if (validCats.none { it.id == selectedCategoryId }) {
@@ -624,13 +706,15 @@ fun TransactionEntryScreen(
                     }
 
                     // 2. Amount
+                    val formattedExpr = remember(amountExpr, settings.currencyIso) {
+                        AmountFormatter.formatExpressionWithCommas(amountExpr, settings.currencyIso)
+                    }
                     val displayAmt = if (amountExpr.isEmpty()) "" else {
-                        val eval = evaluateMathExpression(amountExpr)
-                        if (isCalculatorMode || amountExpr.any { it in listOf('+', '-', '*', '/') }) {
-                            "${settings.currencySymbol} $amountExpr"
-                        } else if (eval != null) {
-                            "${settings.currencySymbol} $amountExpr"
-                        } else "${settings.currencySymbol} $amountExpr"
+                        if (settings.currencyPositionLeft || settings.currencySymbol.isBlank()) {
+                            listOf(settings.currencySymbol, formattedExpr).filter { it.isNotBlank() }.joinToString(" ")
+                        } else {
+                            "$formattedExpr ${settings.currencySymbol}"
+                        }
                     }
                     EntryFormRow(
                         label = "Amount",
@@ -639,7 +723,39 @@ fun TransactionEntryScreen(
                         onClick = {
                             focusManager.clearFocus()
                             activeField = EntryFieldFocus.AMOUNT
-                        }
+                        },
+                        trailingContent = if (txType == TransactionType.EXPENSE) {
+                            {
+                                Row(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(4.dp))
+                                        .background(if (splitEnabled) typeAccent.copy(alpha = 0.12f) else Color.Transparent)
+                                        .clickable {
+                                            focusManager.clearFocus()
+                                            splitEnabled = !splitEnabled
+                                            if (splitEnabled) {
+                                                activeField = EntryFieldFocus.NONE
+                                            }
+                                        }
+                                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Outlined.CallSplit,
+                                        contentDescription = "Split Expense",
+                                        tint = if (splitEnabled) typeAccent else colors.textLight,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(3.dp))
+                                    Text(
+                                        text = if (splitEnabled) "Split ($splitPeopleCount)" else "Split",
+                                        fontSize = 11.sp,
+                                        fontWeight = if (splitEnabled) FontWeight.Medium else FontWeight.Normal,
+                                        color = if (splitEnabled) typeAccent else colors.textLight
+                                    )
+                                }
+                            }
+                        } else null
                     ) {
                         Text(
                             text = displayAmt.ifBlank { "${settings.currencySymbol} 0.00" },
@@ -718,8 +834,11 @@ fun TransactionEntryScreen(
                                 activeField = EntryFieldFocus.FEE
                             }
                         ) {
+                            val formattedFee = remember(feeExpr, settings.currencyIso) {
+                                AmountFormatter.formatExpressionWithCommas(feeExpr, settings.currencyIso)
+                            }
                             Text(
-                                text = if (feeExpr.isEmpty()) "${settings.currencySymbol} 0.00 (Optional)" else "${settings.currencySymbol} $feeExpr",
+                                text = if (feeExpr.isEmpty()) "${settings.currencySymbol} 0.00 (Optional)" else "${settings.currencySymbol} $formattedFee",
                                 fontSize = 14.sp,
                                 color = if (feeExpr.isEmpty()) colors.textLight else colors.textPrimary
                             )
@@ -736,7 +855,7 @@ fun TransactionEntryScreen(
                             accentColor = typeAccent,
                             onClick = {
                                 focusManager.clearFocus()
-                                activeParentForSub = null
+                                activeParentForSubId = null
                                 activeField = EntryFieldFocus.CATEGORY
                             }
                         ) {
@@ -822,6 +941,45 @@ fun TransactionEntryScreen(
                                 )
                             }
                         }
+                    }
+                }
+
+                AnimatedVisibility(visible = splitEnabled && txType == TransactionType.EXPENSE) {
+                    val parsedTotal = evaluateMathExpression(amountExpr) ?: 0.0
+                    val myAmt = splitMyAmountExpr.toDoubleOrNull() ?: 0.0
+                    val othersAmt = (parsedTotal - myAmt).coerceAtLeast(0.0)
+                    val othersCategory = categories.firstOrNull { it.id == splitOthersCategoryId }
+                        ?: expenseCategories.firstOrNull { it.id != selectedCategoryId }
+                        ?: expenseCategories.firstOrNull()
+
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        ExpenseSplitCard(
+                            totalAmount = parsedTotal,
+                            peopleCount = splitPeopleCount,
+                            myAmountExpr = splitMyAmountExpr,
+                            othersAmount = othersAmt,
+                            myCategoryLabel = currentCategory?.name ?: "My Category",
+                            othersCategory = othersCategory,
+                            othersSubcategory = splitOthersSubcategory,
+                            othersNote = splitOthersNote,
+                            settings = settings,
+                            accentColor = typeAccent,
+                            onSelectPeopleCount = { n ->
+                                splitPeopleCount = n.coerceIn(2, 50)
+                                splitAutoSync = true
+                            },
+                            onMyAmountChange = { next ->
+                                val clean = next.filter { it.isDigit() || it == '.' }
+                                if (clean.count { it == '.' } <= 1) {
+                                    splitAutoSync = false
+                                    splitMyAmountExpr = clean
+                                }
+                            },
+                            onOpenOthersCategory = { showOthersCategoryPicker = true },
+                            onOthersNoteChange = { splitOthersNote = it },
+                            onDisableSplit = { splitEnabled = false }
+                        )
                     }
                 }
 
@@ -1048,21 +1206,21 @@ fun TransactionEntryScreen(
                                     } else emptyList()
                                     selectedCategoryId = cat.id
                                     if (subs.isNotEmpty()) {
-                                        activeParentForSub = cat
+                                        activeParentForSubId = cat.id
                                         selectedSubcategory = null
                                     } else {
                                         selectedSubcategory = null
-                                        activeParentForSub = null
+                                        activeParentForSubId = null
                                         activeField = if (!isEditExisting) EntryFieldFocus.ACCOUNT else EntryFieldFocus.NONE
                                     }
                                 },
                                 onSelectSubcategory = { subName ->
                                     selectedSubcategory = subName
-                                    activeParentForSub = null
+                                    activeParentForSubId = null
                                     activeField = if (!isEditExisting) EntryFieldFocus.ACCOUNT else EntryFieldFocus.NONE
                                 },
-                                onBackFromSub = { activeParentForSub = null },
-                                onQuickAddClick = { showQuickAddCatDialog = true },
+                                onBackFromSub = { activeParentForSubId = null },
+                                onQuickAddClick = { showCategoryManagerDialog = true },
                                 onClose = { activeField = EntryFieldFocus.NONE }
                             )
                         }
@@ -1143,14 +1301,36 @@ fun TransactionEntryScreen(
         )
     }
 
-    if (showQuickAddCatDialog) {
-        QuickAddCategoryDialog(
-            type = if (txType == TransactionType.INCOME) TransactionType.INCOME else TransactionType.EXPENSE,
-            onDismiss = { showQuickAddCatDialog = false },
-            onAdd = { name, icon ->
-                onAddCategory(name, icon, if (txType == TransactionType.INCOME) TransactionType.INCOME else TransactionType.EXPENSE, null)
-                showQuickAddCatDialog = false
-            }
+    if (showCategoryManagerDialog) {
+        InEntryCategoryManagerDialog(
+            categories = categories,
+            initialType = if (txType == TransactionType.INCOME) TransactionType.INCOME else TransactionType.EXPENSE,
+            scopedParentCategory = activeParentForSub,
+            onAddCategory = onAddCategory,
+            onUpdateCategory = onUpdateCategory,
+            onReorderCategories = onReorderCategories,
+            onDeleteCategory = onDeleteCategory,
+            onDismiss = { showCategoryManagerDialog = false }
+        )
+    }
+
+    if (showOthersCategoryPicker) {
+        OthersCategoryPickerDialog(
+            expenseCategories = expenseCategories,
+            allCategories = categories,
+            selectedCategoryId = splitOthersCategoryId,
+            selectedSubcategory = splitOthersSubcategory,
+            onSelect = { catId, subName ->
+                splitOthersCategoryId = catId
+                splitOthersSubcategory = subName
+                showOthersCategoryPicker = false
+            },
+            onManageCategories = {
+                showOthersCategoryPicker = false
+                activeParentForSubId = null
+                showCategoryManagerDialog = true
+            },
+            onDismiss = { showOthersCategoryPicker = false }
         )
     }
 
@@ -1772,34 +1952,312 @@ private fun QuickCurrencyDialog(
     )
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun QuickAddCategoryDialog(
-    type: TransactionType,
-    onDismiss: () -> Unit,
-    onAdd: (name: String, icon: String) -> Unit
+private fun ExpenseSplitCard(
+    totalAmount: Double,
+    peopleCount: Int,
+    myAmountExpr: String,
+    othersAmount: Double,
+    myCategoryLabel: String,
+    othersCategory: CategoryEntity?,
+    othersSubcategory: String?,
+    othersNote: String,
+    settings: AppSettings,
+    accentColor: Color,
+    onSelectPeopleCount: (Int) -> Unit,
+    onMyAmountChange: (String) -> Unit,
+    onOpenOthersCategory: () -> Unit,
+    onOthersNoteChange: (String) -> Unit,
+    onDisableSplit: () -> Unit
 ) {
     val colors = LocalMoneyColors.current
-    var name by remember { mutableStateOf("") }
+    val myAmtNum = myAmountExpr.toDoubleOrNull() ?: 0.0
+    val othersCatLabel = if (othersCategory != null) {
+        val base = listOf(othersCategory.icon, othersCategory.name).filter { it.isNotBlank() }.joinToString(" ")
+        if (!othersSubcategory.isNullOrBlank()) "$base / $othersSubcategory" else base
+    } else "Select category"
 
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(colors.surfaceBg)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.AutoMirrored.Outlined.CallSplit,
+                contentDescription = null,
+                tint = accentColor,
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = "Split Expense (My Share vs Others)",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.textPrimary,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = "Off",
+                fontSize = 12.sp,
+                color = colors.expenseColor,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(4.dp))
+                    .clickable(onClick = onDisableSplit)
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            )
+        }
+
+        // Quick Equal Split by People Count
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text("People:", fontSize = 12.sp, color = colors.textMedium)
+            listOf(2, 3, 4, 5).forEach { count ->
+                val selected = peopleCount == count
+                Box(
+                    modifier = Modifier
+                        .height(28.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .border(
+                            width = if (selected) 1.2.dp else 0.7.dp,
+                            color = if (selected) accentColor else colors.borderMain,
+                            shape = RoundedCornerShape(4.dp)
+                        )
+                        .background(if (selected) accentColor.copy(alpha = 0.1f) else colors.canvasBg)
+                        .clickable { onSelectPeopleCount(count) }
+                        .padding(horizontal = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "$count",
+                        fontSize = 12.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (selected) accentColor else colors.textPrimary
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.weight(1f))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .border(0.7.dp, colors.borderMain, RoundedCornerShape(4.dp))
+                        .clickable(enabled = peopleCount > 2) { onSelectPeopleCount(peopleCount - 1) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("-", fontSize = 14.sp, color = if (peopleCount > 2) colors.textPrimary else colors.textLight)
+                }
+                Text(
+                    text = "$peopleCount",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.textPrimary,
+                    modifier = Modifier.padding(horizontal = 8.dp)
+                )
+                Box(
+                    modifier = Modifier
+                        .size(26.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .border(0.7.dp, colors.borderMain, RoundedCornerShape(4.dp))
+                        .clickable { onSelectPeopleCount(peopleCount + 1) },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("+", fontSize = 14.sp, color = colors.textPrimary)
+                }
+            }
+        }
+
+        // My Share (editable) + Others Share (computed)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            OutlinedTextField(
+                value = myAmountExpr,
+                onValueChange = onMyAmountChange,
+                label = { Text("My Share ($myCategoryLabel)", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                prefix = {
+                    if (settings.currencySymbol.isNotBlank()) {
+                        Text("${settings.currencySymbol} ", fontSize = 13.sp)
+                    }
+                },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                visualTransformation = CommaAmountVisualTransformation(settings.currencyIso),
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+            )
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(colors.canvasBg)
+                    .border(0.6.dp, colors.borderSub, RoundedCornerShape(6.dp))
+                    .padding(horizontal = 10.dp, vertical = 9.dp)
+            ) {
+                Text("Paid on Others", fontSize = 11.sp, color = colors.textLight)
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = AmountFormatter.formatMoney(othersAmtFormatted(othersAmount, totalAmount, myAmtNum), settings),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = accentColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        // Category picker for Others share (e.g., Friends / Family)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(6.dp))
+                .background(colors.canvasBg)
+                .border(0.6.dp, colors.borderSub, RoundedCornerShape(6.dp))
+                .clickable(onClick = onOpenOthersCategory)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Others Category (Friends / Family)", fontSize = 11.sp, color = colors.textLight)
+                Spacer(modifier = Modifier.height(2.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (othersCategory != null) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(Color(othersCategory.colorHex))
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                    }
+                    Text(
+                        text = othersCatLabel,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.textPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Text("Change", fontSize = 12.sp, color = accentColor, fontWeight = FontWeight.Medium)
+        }
+
+        OutlinedTextField(
+            value = othersNote,
+            onValueChange = onOthersNoteChange,
+            label = { Text("Note for Others entry (optional)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        if (totalAmount > 0.0) {
+            Text(
+                text = "Saves 2 entries: ${AmountFormatter.formatMoney(myAmtNum, settings)} in $myCategoryLabel + " +
+                    "${AmountFormatter.formatMoney(othersAmount, settings)} in ${othersCategory?.name ?: "Others"}",
+                fontSize = 11.5.sp,
+                color = colors.textMedium
+            )
+        }
+    }
+}
+
+private fun othersAmtFormatted(othersAmount: Double, totalAmount: Double, myAmt: Double): Double =
+    if (totalAmount > 0.0) Math.round((totalAmount - myAmt).coerceAtLeast(0.0) * 100.0) / 100.0
+    else othersAmount.coerceAtLeast(0.0)
+
+@Composable
+private fun OthersCategoryPickerDialog(
+    expenseCategories: List<CategoryEntity>,
+    allCategories: List<CategoryEntity>,
+    selectedCategoryId: Long?,
+    selectedSubcategory: String?,
+    onSelect: (categoryId: Long, subcategoryName: String?) -> Unit,
+    onManageCategories: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = LocalMoneyColors.current
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("New ${if (type == TransactionType.INCOME) "Income" else "Expense"} Category", fontSize = 16.sp) },
-        text = {
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it },
-                label = { Text("Category name") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-        },
-        confirmButton = {
-            TextButton(onClick = { if (name.isNotBlank()) onAdd(name, "") }) {
-                Text("Add", color = colors.accent)
+        containerColor = colors.surfaceBg,
+        titleContentColor = colors.textPrimary,
+        title = {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Category for Others", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                TextButton(onClick = onManageCategories) {
+                    Text("+ New / Edit", color = colors.accent, fontSize = 12.sp)
+                }
             }
         },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+        text = {
+            LazyColumn(modifier = Modifier.heightIn(max = 340.dp)) {
+                items(expenseCategories, key = { it.id }) { cat ->
+                    val subs = allCategories.filter { it.parentId == cat.id }
+                    val isMainSel = cat.id == selectedCategoryId && selectedSubcategory == null
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelect(cat.id, null) }
+                                .padding(vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(cat.colorHex))
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = listOf(cat.icon, cat.name).filter { it.isNotBlank() }.joinToString(" "),
+                                fontSize = 14.sp,
+                                fontWeight = if (isMainSel) FontWeight.SemiBold else FontWeight.Normal,
+                                color = if (isMainSel) colors.accent else colors.textPrimary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (isMainSel) Text("✓", color = colors.accent, fontWeight = FontWeight.Bold)
+                        }
+                        subs.forEach { sub ->
+                            val isSubSel = cat.id == selectedCategoryId && selectedSubcategory == sub.name
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onSelect(cat.id, sub.name) }
+                                    .padding(start = 24.dp, top = 7.dp, bottom = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "↳ ${sub.name}",
+                                    fontSize = 13.sp,
+                                    color = if (isSubSel) colors.accent else colors.textMedium,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                if (isSubSel) Text("✓", color = colors.accent, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        HorizontalDivider(thickness = 0.5.dp, color = colors.borderSub)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
         }
     )
 }

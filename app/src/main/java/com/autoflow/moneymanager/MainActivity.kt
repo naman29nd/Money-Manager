@@ -568,6 +568,14 @@ fun MoneyManagerRoot(
                                             viewModel.toggleMultiSelect(item.transaction.id)
                                         },
                                         onDateHeaderClick = { group ->
+                                            if (multiSelectIds.isEmpty()) {
+                                                viewModel.openNewTransaction(
+                                                    type = TransactionType.EXPENSE,
+                                                    timestamp = MainViewModel.combineDateWithCurrentTime(group.dayTimestamp)
+                                                )
+                                            }
+                                        },
+                                        onDateHeaderLongClick = { group ->
                                             viewModel.toggleDateMultiSelect(group.transactions.map { it.transaction.id })
                                         },
                                         pendingSmsCount = pendingTransactions.size,
@@ -661,7 +669,9 @@ fun MoneyManagerRoot(
                         merchantRules = merchantRules,
                         onToggleAccountIgnoreSms = viewModel::setAccountIgnoreAutoSms,
                         onGoToAccounts = { viewModel.selectBottomTab(BottomNavTab.ACCOUNTS) },
-                        onAddCategory = { n, icon, t, parent -> viewModel.addCategory(n, icon, t, parent) },
+                        onAddCategory = { n, icon, t, parent, colorHex -> viewModel.addCategory(n, icon, t, parent, colorHex) },
+                        onUpdateCategory = viewModel::updateCategory,
+                        onReorderCategories = viewModel::reorderCategories,
                         onDeleteCategory = viewModel::deleteCategory,
                         onSaveBudget = { catId, amt -> viewModel.saveBudget(catId, amt) },
                         onDeleteRule = viewModel::deleteRule,
@@ -846,10 +856,13 @@ fun MoneyManagerRoot(
                 recentNotes = recentNotes,
                 settings = settings,
                 onSelectCurrency = viewModel::setCurrency,
-                onAddCategory = { n, icon, t, parent -> viewModel.addCategory(n, icon, t, parent) },
+                onAddCategory = { n, icon, t, parent, colorHex -> viewModel.addCategory(n, icon, t, parent, colorHex) },
+                onUpdateCategory = viewModel::updateCategory,
+                onReorderCategories = viewModel::reorderCategories,
+                onDeleteCategory = viewModel::deleteCategory,
                 onAddTag = viewModel::addTag,
-                onSave = { ex, t, amt, accId, toId, catId, sub, fee, n, desc, tgs, photo, rep, inst, bm, ts ->
-                    viewModel.saveTransaction(ex, t, amt, accId, toId, catId, sub, fee, n, desc, tgs, photo, rep, inst, bm, ts)
+                onSave = { ex, t, amt, accId, toId, catId, sub, fee, n, desc, tgs, photo, rep, inst, bm, ts, splitSpec ->
+                    viewModel.saveTransaction(ex, t, amt, accId, toId, catId, sub, fee, n, desc, tgs, photo, rep, inst, bm, ts, splitSpec)
                 },
                 onDelete = viewModel::deleteTransaction,
                 onDuplicate = { item -> viewModel.openDuplicateTransaction(item) },

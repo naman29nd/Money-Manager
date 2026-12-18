@@ -184,7 +184,7 @@ private fun CalendarDayBox(
         ) {
             if (cell.income > 0.0) {
                 Text(
-                    text = MainViewModel.formatPlainAmount(cell.income, settings.decimalPlaces),
+                    text = MainViewModel.formatPlainAmount(cell.income, settings),
                     fontSize = 9.sp,
                     color = colors.incomeColor,
                     maxLines = 1,
@@ -193,7 +193,7 @@ private fun CalendarDayBox(
             }
             if (cell.expense > 0.0) {
                 Text(
-                    text = MainViewModel.formatPlainAmount(cell.expense, settings.decimalPlaces),
+                    text = MainViewModel.formatPlainAmount(cell.expense, settings),
                     fontSize = 9.sp,
                     color = colors.expenseColor,
                     maxLines = 1,
@@ -202,7 +202,7 @@ private fun CalendarDayBox(
             }
             if (cell.income > 0.0 && cell.expense > 0.0) {
                 Text(
-                    text = MainViewModel.formatPlainAmount(cell.income - cell.expense, settings.decimalPlaces),
+                    text = MainViewModel.formatPlainAmount(cell.income - cell.expense, settings),
                     fontSize = 9.sp,
                     color = colors.textPrimary,
                     maxLines = 1,

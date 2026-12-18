@@ -11,6 +11,7 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.autoflow.moneymanager.MoneyManagerApp
+import com.autoflow.moneymanager.data.repository.ExpenseSplitSpec
 import com.autoflow.moneymanager.data.local.AppSettings
 import com.autoflow.moneymanager.data.local.CurrencyOption
 import com.autoflow.moneymanager.data.local.SettingsManager
@@ -36,6 +37,7 @@ import com.autoflow.moneymanager.ui.model.TotalOverviewData
 import com.autoflow.moneymanager.ui.model.TransSubTab
 import com.autoflow.moneymanager.ui.model.TransactionFilter
 import com.autoflow.moneymanager.ui.model.WeeklyBreakdownRow
+import com.autoflow.moneymanager.util.AmountFormatter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -502,39 +504,100 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         repeatType: String,
         installmentMonths: Int,
         isBookmarked: Boolean,
-        timestamp: Long
+        timestamp: Long,
+        splitSpec: ExpenseSplitSpec? = null
     ) {
         viewModelScope.launch {
             val wasPending = existingTx != null && existingTx.id != 0L && !existingTx.isConfirmed
             val resolvedPayee = existingTx?.payee?.takeIf { it.isNotBlank() } ?: note.trim()
-            val newTx = TransactionEntity(
-                id = existingTx?.id ?: 0L,
-                type = type,
-                amount = amount,
-                accountId = accountId,
-                toAccountId = if (type == TransactionType.TRANSFER) toAccountId else null,
-                categoryId = categoryId,
-                payee = resolvedPayee,
-                note = note.trim(),
-                timestamp = timestamp,
-                smsRaw = existingTx?.smsRaw,
-                smsSender = existingTx?.smsSender,
-                isAutoDetected = existingTx?.isAutoDetected ?: false,
-                isConfirmed = true,
-                subcategoryName = subcategoryName,
-                feeAmount = feeAmount,
-                currencySymbol = settings.value.currencySymbol,
-                description = description.trim(),
-                tags = tags.trim(),
-                photoUri = photoUri,
-                repeatType = repeatType,
-                installmentMonths = installmentMonths,
-                isBookmarked = isBookmarked
-            )
-            if (existingTx != null && existingTx.id != 0L) {
-                repository.updateTransaction(existingTx, newTx)
+            if (splitSpec != null && type == TransactionType.EXPENSE && splitSpec.myAmount > 0.0 && splitSpec.othersAmount > 0.0) {
+                val myTx = TransactionEntity(
+                    id = existingTx?.id ?: 0L,
+                    type = TransactionType.EXPENSE,
+                    amount = splitSpec.myAmount,
+                    accountId = accountId,
+                    toAccountId = null,
+                    categoryId = categoryId,
+                    payee = resolvedPayee,
+                    note = note.trim(),
+                    timestamp = timestamp,
+                    smsRaw = existingTx?.smsRaw,
+                    smsSender = existingTx?.smsSender,
+                    isAutoDetected = existingTx?.isAutoDetected ?: false,
+                    isConfirmed = true,
+                    subcategoryName = subcategoryName,
+                    feeAmount = 0.0,
+                    currencySymbol = settings.value.currencySymbol,
+                    description = description.trim(),
+                    tags = tags.trim(),
+                    photoUri = photoUri,
+                    repeatType = "NONE",
+                    installmentMonths = 1,
+                    isBookmarked = isBookmarked
+                )
+                val othersDefaultNote = splitSpec.othersNote.trim().ifBlank {
+                    val base = note.trim()
+                    if (base.isNotBlank()) "$base (Others)" else "Paid for others"
+                }
+                val othersTx = TransactionEntity(
+                    id = 0L,
+                    type = TransactionType.EXPENSE,
+                    amount = splitSpec.othersAmount,
+                    accountId = accountId,
+                    toAccountId = null,
+                    categoryId = splitSpec.othersCategoryId,
+                    payee = resolvedPayee,
+                    note = othersDefaultNote,
+                    timestamp = timestamp,
+                    smsRaw = null,
+                    smsSender = null,
+                    isAutoDetected = existingTx?.isAutoDetected ?: false,
+                    isConfirmed = true,
+                    subcategoryName = splitSpec.othersSubcategoryName,
+                    feeAmount = 0.0,
+                    currencySymbol = settings.value.currencySymbol,
+                    description = description.trim(),
+                    tags = tags.trim(),
+                    photoUri = null,
+                    repeatType = "NONE",
+                    installmentMonths = 1,
+                    isBookmarked = false
+                )
+                repository.saveSplitTransactions(
+                    oldTx = existingTx?.takeIf { it.id != 0L },
+                    myTx = myTx,
+                    othersTx = othersTx
+                )
             } else {
-                repository.saveTransaction(newTx)
+                val newTx = TransactionEntity(
+                    id = existingTx?.id ?: 0L,
+                    type = type,
+                    amount = amount,
+                    accountId = accountId,
+                    toAccountId = if (type == TransactionType.TRANSFER) toAccountId else null,
+                    categoryId = categoryId,
+                    payee = resolvedPayee,
+                    note = note.trim(),
+                    timestamp = timestamp,
+                    smsRaw = existingTx?.smsRaw,
+                    smsSender = existingTx?.smsSender,
+                    isAutoDetected = existingTx?.isAutoDetected ?: false,
+                    isConfirmed = true,
+                    subcategoryName = subcategoryName,
+                    feeAmount = feeAmount,
+                    currencySymbol = settings.value.currencySymbol,
+                    description = description.trim(),
+                    tags = tags.trim(),
+                    photoUri = photoUri,
+                    repeatType = repeatType,
+                    installmentMonths = installmentMonths,
+                    isBookmarked = isBookmarked
+                )
+                if (existingTx != null && existingTx.id != 0L) {
+                    repository.updateTransaction(existingTx, newTx)
+                } else {
+                    repository.saveTransaction(newTx)
+                }
             }
             if (wasPending && type != TransactionType.TRANSFER) {
                 app.merchantLearningEngine.learnRule(
@@ -573,11 +636,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Categories CRUD
     fun addCategory(name: String, icon: String, type: TransactionType, parentId: Long? = null, colorHex: Long = 0xFFFF603B) {
         viewModelScope.launch {
-            val nextSeq = (categories.value.maxOfOrNull { it.orderSeq } ?: 0) + 1
+            val nextSeq = (categories.value
+                .filter { it.type == type && it.parentId == parentId }
+                .maxOfOrNull { it.orderSeq } ?: 0) + 1
             repository.addCategory(
                 CategoryEntity(
                     name = name.trim(),
-                    icon = icon,
+                    icon = icon.trim(),
                     type = type,
                     parentId = parentId,
                     orderSeq = nextSeq,
@@ -588,7 +653,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun updateCategory(cat: CategoryEntity) {
-        viewModelScope.launch { repository.updateCategory(cat) }
+        viewModelScope.launch { repository.updateCategory(cat.copy(name = cat.name.trim(), icon = cat.icon.trim())) }
+    }
+
+    fun reorderCategories(reorderedSubset: List<CategoryEntity>) {
+        if (reorderedSubset.isEmpty()) return
+        val updated = computeReorderedCategories(reorderedSubset)
+        viewModelScope.launch { repository.reorderCategories(updated) }
     }
 
     fun deleteCategory(cat: CategoryEntity) {
@@ -1230,22 +1301,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return s.timeInMillis to e.timeInMillis
         }
 
-        fun formatPlainAmount(amount: Double, decimals: Int = 2): String {
-            val nf = NumberFormat.getNumberInstance(Locale.US).apply {
-                minimumFractionDigits = decimals
-                maximumFractionDigits = decimals
-            }
-            return nf.format(amount)
-        }
+        fun formatPlainAmount(
+            amount: Double,
+            decimals: Int = 2,
+            currencyIso: String = "USD"
+        ): String = AmountFormatter.formatPlainAmount(amount, decimals, currencyIso)
 
-        fun formatMoney(amount: Double, settings: AppSettings): String {
-            val sign = if (amount < 0) "-" else ""
-            val plain = formatPlainAmount(abs(amount), settings.decimalPlaces)
-            val sym = settings.currencySymbol
-            return if (sym.isBlank()) "$sign$plain"
-            else if (settings.currencyPositionLeft) "$sign$sym $plain"
-            else "$sign$plain $sym"
-        }
+        fun formatPlainAmount(amount: Double, settings: AppSettings): String =
+            AmountFormatter.formatPlainAmount(amount, settings)
+
+        fun formatMoney(amount: Double, settings: AppSettings): String =
+            AmountFormatter.formatMoney(amount, settings)
 
         /** Toggles all transaction IDs belonging to a single date header. */
         fun toggleDateSelection(current: Set<Long>, dateIds: List<Long>): Set<Long> {
@@ -1259,6 +1325,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val target = allIds.toSet()
             if (target.isEmpty()) return emptySet()
             return if (current.containsAll(target)) emptySet() else target
+        }
+
+        /** Computes an exact cent-rounded equal split into (myShare, othersShare) summing to [total]. */
+        fun computeEqualSplit(total: Double, peopleCount: Int): Pair<Double, Double> {
+            if (total <= 0.0 || peopleCount <= 1) return total.coerceAtLeast(0.0) to 0.0
+            val myShare = Math.round((total / peopleCount) * 100.0) / 100.0
+            val othersShare = Math.round((total - myShare) * 100.0) / 100.0
+            return myShare to othersShare
+        }
+
+        /** Assigns sequential orderSeq values matching the current list order for Room persistence. */
+        fun computeReorderedCategories(subset: List<CategoryEntity>): List<CategoryEntity> {
+            return subset.mapIndexed { idx, cat -> cat.copy(orderSeq = idx + 1) }
+        }
+
+        /** Combines the calendar date (year/month/day) from [dayTimestamp] with the current time of day. */
+        fun combineDateWithCurrentTime(dayTimestamp: Long, nowMs: Long = System.currentTimeMillis()): Long {
+            val dateCal = Calendar.getInstance().apply { timeInMillis = dayTimestamp }
+            return Calendar.getInstance().apply {
+                timeInMillis = nowMs
+                set(Calendar.YEAR, dateCal.get(Calendar.YEAR))
+                set(Calendar.MONTH, dateCal.get(Calendar.MONTH))
+                set(Calendar.DAY_OF_MONTH, dateCal.get(Calendar.DAY_OF_MONTH))
+            }.timeInMillis
         }
     }
 }

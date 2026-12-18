@@ -63,6 +63,7 @@ fun DailyScreen(
     onTransactionClick: (TransactionWithDetails) -> Unit,
     onTransactionLongClick: (TransactionWithDetails) -> Unit,
     onDateHeaderClick: (DayTransactionGroup) -> Unit = {},
+    onDateHeaderLongClick: (DayTransactionGroup) -> Unit = {},
     modifier: Modifier = Modifier,
     pendingSmsCount: Int = 0,
     onOpenPendingReviews: () -> Unit = {}
@@ -125,7 +126,8 @@ fun DailyScreen(
                             multiSelectIds = multiSelectIds,
                             onTransactionClick = onTransactionClick,
                             onTransactionLongClick = onTransactionLongClick,
-                            onDateHeaderClick = onDateHeaderClick
+                            onDateHeaderClick = onDateHeaderClick,
+                            onDateHeaderLongClick = onDateHeaderLongClick
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                     }
@@ -143,7 +145,8 @@ fun DayGroupSection(
     multiSelectIds: Set<Long>,
     onTransactionClick: (TransactionWithDetails) -> Unit,
     onTransactionLongClick: (TransactionWithDetails) -> Unit,
-    onDateHeaderClick: ((DayTransactionGroup) -> Unit)? = null
+    onDateHeaderClick: ((DayTransactionGroup) -> Unit)? = null,
+    onDateHeaderLongClick: ((DayTransactionGroup) -> Unit)? = null
 ) {
     val colors = LocalMoneyColors.current
     val badgeColor = when (group.dayOfWeekInt) {
@@ -151,7 +154,7 @@ fun DayGroupSection(
         Calendar.SATURDAY -> Color(0xFF4BA2E8)
         else -> Color(0xFF7B7B7B)
     }
-    val isDateAllSelected = onDateHeaderClick != null &&
+    val isDateAllSelected = onDateHeaderLongClick != null &&
         group.transactions.isNotEmpty() &&
         group.transactions.all { it.transaction.id in multiSelectIds }
     val headerBg by animateColorAsState(
@@ -175,10 +178,10 @@ fun DayGroupSection(
                 .fillMaxWidth()
                 .background(headerBg)
                 .then(
-                    if (onDateHeaderClick != null) {
+                    if (onDateHeaderClick != null || onDateHeaderLongClick != null) {
                         Modifier.combinedClickable(
-                            onClick = { onDateHeaderClick(group) },
-                            onLongClick = { onDateHeaderClick(group) }
+                            onClick = { onDateHeaderClick?.invoke(group) },
+                            onLongClick = { onDateHeaderLongClick?.invoke(group) }
                         )
                     } else Modifier
                 )

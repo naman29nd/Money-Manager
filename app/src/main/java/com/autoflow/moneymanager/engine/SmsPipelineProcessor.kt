@@ -125,7 +125,8 @@ object SmsPipelineProcessor {
                 account = preferredAccount,
                 category = category,
                 defaultNote = autoNote,
-                currencySymbol = settings.currencySymbol
+                currencySymbol = settings.currencySymbol,
+                currencyIso = settings.currencyIso
             )
         } else {
             // Case B: Brand-new merchant -> launch full entry popup
@@ -155,7 +156,8 @@ object SmsPipelineProcessor {
                 account = resolution.account,
                 category = fallbackCat,
                 defaultNote = "",
-                currencySymbol = settings.currencySymbol
+                currencySymbol = settings.currencySymbol,
+                currencyIso = settings.currencyIso
             )
         }
     }
@@ -265,7 +267,8 @@ object SmsPipelineProcessor {
         account: AccountEntity,
         category: CategoryEntity,
         defaultNote: String,
-        currencySymbol: String
+        currencySymbol: String,
+        currencyIso: String
     ) {
         com.autoflow.moneymanager.ui.widget.MoneyWidgetUpdater.refreshAll(context)
         val popupIntent = SmsPopupActivity.buildIntent(
@@ -307,7 +310,7 @@ object SmsPipelineProcessor {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val formattedAmt = MainViewModel.formatPlainAmount(parsed.amount, 2)
+        val formattedAmt = MainViewModel.formatPlainAmount(parsed.amount, 2, currencyIso)
         val verb = if (parsed.type == TransactionType.INCOME) "Received" else "Paid"
         val title = if (isKnownRepeat) {
             "Auto-Saved $currencySymbol$formattedAmt • ${parsed.merchant}"

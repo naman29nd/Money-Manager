@@ -38,6 +38,15 @@ interface MerchantRuleDao {
     @Query("DELETE FROM merchant_rules WHERE id = :id")
     suspend fun deleteById(id: Long)
 
+    @Query("UPDATE merchant_rules SET subcategoryName = :newName WHERE categoryId = :parentCategoryId AND subcategoryName = :oldName")
+    suspend fun renameSubcategoryInRules(parentCategoryId: Long, oldName: String, newName: String)
+
+    @Query("UPDATE merchant_rules SET subcategoryName = NULL WHERE categoryId = :parentCategoryId AND subcategoryName = :oldName")
+    suspend fun clearSubcategoryInRules(parentCategoryId: Long, oldName: String)
+
+    @Query("UPDATE merchant_rules SET categoryId = :toCategoryId, subcategoryName = NULL WHERE categoryId = :fromCategoryId")
+    suspend fun reassignCategory(fromCategoryId: Long, toCategoryId: Long)
+
     @Query("DELETE FROM merchant_rules")
     suspend fun deleteAll()
 }

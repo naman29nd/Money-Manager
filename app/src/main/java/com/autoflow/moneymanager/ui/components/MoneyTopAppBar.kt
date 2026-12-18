@@ -383,19 +383,19 @@ fun PeriodSummaryBar(
         ) {
             SummaryStatCell(
                 label = "Income",
-                amountText = MainViewModel.formatPlainAmount(summary.income, settings.decimalPlaces),
+                amountText = MainViewModel.formatPlainAmount(summary.income, settings),
                 valueColor = colors.incomeColor,
                 modifier = Modifier.weight(1f)
             )
             SummaryStatCell(
                 label = "Expenses",
-                amountText = MainViewModel.formatPlainAmount(summary.expense, settings.decimalPlaces),
+                amountText = MainViewModel.formatPlainAmount(summary.expense, settings),
                 valueColor = colors.expenseColor,
                 modifier = Modifier.weight(1f)
             )
             SummaryStatCell(
                 label = "Total",
-                amountText = MainViewModel.formatPlainAmount(summary.total, settings.decimalPlaces),
+                amountText = MainViewModel.formatPlainAmount(summary.total, settings),
                 valueColor = colors.textPrimary,
                 modifier = Modifier.weight(1f)
             )

@@ -111,6 +111,7 @@ import com.autoflow.moneymanager.data.local.entity.BudgetEntity
 import com.autoflow.moneymanager.data.local.entity.CategoryEntity
 import com.autoflow.moneymanager.data.local.entity.MerchantRuleEntity
 import com.autoflow.moneymanager.data.local.entity.TransactionType
+import com.autoflow.moneymanager.ui.components.CategoryManagerContent
 import com.autoflow.moneymanager.ui.screens.entry.evaluateMathExpression
 import com.autoflow.moneymanager.ui.screens.trans.BudgetSettingDialog
 import com.autoflow.moneymanager.ui.theme.LocalMoneyColors
@@ -118,6 +119,8 @@ import com.autoflow.moneymanager.ui.theme.MoneyMotion
 import com.autoflow.moneymanager.ui.theme.SlidingTabUnderline
 import com.autoflow.moneymanager.ui.theme.accentForName
 import com.autoflow.moneymanager.ui.theme.pressBounce
+import com.autoflow.moneymanager.ui.viewmodel.MainViewModel
+import com.autoflow.moneymanager.util.AmountFormatter
 import kotlinx.coroutines.launch
 import java.io.File
 import java.util.Calendar
@@ -137,7 +140,9 @@ fun MoreScreen(
     merchantRules: List<MerchantRuleEntity>,
     onToggleAccountIgnoreSms: (AccountEntity, Boolean) -> Unit,
     onGoToAccounts: () -> Unit,
-    onAddCategory: (name: String, icon: String, type: TransactionType, parentId: Long?) -> Unit,
+    onAddCategory: (name: String, icon: String, type: TransactionType, parentId: Long?, colorHex: Long) -> Unit,
+    onUpdateCategory: (CategoryEntity) -> Unit,
+    onReorderCategories: (List<CategoryEntity>) -> Unit,
     onDeleteCategory: (CategoryEntity) -> Unit,
     onSaveBudget: (categoryId: Long?, amount: Double) -> Unit,
     onDeleteRule: (Long) -> Unit,
@@ -193,11 +198,14 @@ fun MoreScreen(
                 )
             }
             MoreSubPage.CATEGORY_MANAGER -> {
-                CategoryManagerSubPage(
+                CategoryManagerContent(
                     categories = categories,
                     onAddCategory = onAddCategory,
+                    onUpdateCategory = onUpdateCategory,
+                    onReorderCategories = onReorderCategories,
                     onDeleteCategory = onDeleteCategory,
-                    onBack = { activeSubPage = MoreSubPage.CONFIGURATION }
+                    onBack = { activeSubPage = MoreSubPage.CONFIGURATION },
+                    showStatusBarPadding = true
                 )
             }
             MoreSubPage.BACKUP -> {
@@ -211,7 +219,7 @@ fun MoreScreen(
                 )
             }
             MoreSubPage.CALC_BOX -> {
-                CalcBoxSubPage(onBack = { activeSubPage = MoreSubPage.NONE })
+                CalcBoxSubPage(settings = settings, onBack = { activeSubPage = MoreSubPage.NONE })
             }
             MoreSubPage.SMS_RULES -> {
                 SmsRulesSubPage(
@@ -605,140 +613,6 @@ private fun ConfigurationSubPage(
 }
 
 @Composable
-private fun CategoryManagerSubPage(
-    categories: List<CategoryEntity>,
-    onAddCategory: (String, String, TransactionType, Long?) -> Unit,
-    onDeleteCategory: (CategoryEntity) -> Unit,
-    onBack: () -> Unit
-) {
-    val colors = LocalMoneyColors.current
-    var typeTab by remember { mutableStateOf(TransactionType.EXPENSE) }
-    var showAddDialog by remember { mutableStateOf<Long?>(null) } // null hidden, -1L = main, >0L = sub for parent
-    var showAddModal by remember { mutableStateOf(false) }
-
-    val mainCats = remember(categories, typeTab) {
-        categories.filter { it.type == typeTab && it.parentId == null }
-    }
-
-    Column(modifier = Modifier.fillMaxSize().background(colors.canvasBg)) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(colors.headerBg)
-                .statusBarsPadding()
-                .height(44.dp)
-                .padding(horizontal = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(onClick = onBack, modifier = Modifier.size(38.dp)) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = colors.textPrimary)
-            }
-            Text("Category Setting", fontSize = 16.sp, color = colors.textPrimary, modifier = Modifier.weight(1f))
-            IconButton(onClick = {
-                showAddDialog = null
-                showAddModal = true
-            }) {
-                Icon(Icons.Outlined.Add, contentDescription = "Add", tint = colors.textPrimary)
-            }
-        }
-        Column(modifier = Modifier.fillMaxWidth().background(colors.headerBg)) {
-            Row(modifier = Modifier.fillMaxWidth().height(37.5.dp)) {
-                listOf(TransactionType.INCOME to "Income", TransactionType.EXPENSE to "Expenses").forEach { (t, lbl) ->
-                    val sel = typeTab == t
-                    val tabColor by animateColorAsState(
-                        targetValue = if (sel) colors.textPrimary else colors.textLight,
-                        animationSpec = MoneyMotion.TweenColor220,
-                        label = "CatMgrTabColor"
-                    )
-                    Box(
-                        modifier = Modifier.weight(1f).fillMaxHeight().clickable { typeTab = t },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(lbl, fontSize = 14.sp, color = tabColor)
-                    }
-                }
-            }
-            SlidingTabUnderline(
-                tabCount = 2,
-                selectedIndex = if (typeTab == TransactionType.INCOME) 0 else 1,
-                indicatorColor = colors.accent,
-                indicatorHeight = 2.5.dp
-            )
-        }
-        HorizontalDivider(thickness = 0.5.dp, color = colors.borderMain)
-
-        LazyColumn(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            items(mainCats, key = { it.id }) { cat ->
-                val subs = categories.filter { it.parentId == cat.id }
-                Column(modifier = Modifier.fillMaxWidth().background(colors.surfaceBg)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = listOf(cat.icon, cat.name).filter { it.isNotBlank() }.joinToString(" "),
-                            fontSize = 14.sp,
-                            color = colors.textPrimary,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Text(
-                            text = "+ Sub",
-                            fontSize = 12.sp,
-                            color = colors.incomeColor,
-                            modifier = Modifier
-                                .clickable {
-                                    showAddDialog = cat.id
-                                    showAddModal = true
-                                }
-                                .padding(horizontal = 8.dp)
-                        )
-                        IconButton(onClick = { onDeleteCategory(cat) }, modifier = Modifier.size(30.dp)) {
-                            Icon(Icons.Outlined.Delete, contentDescription = "Delete", tint = colors.textLight, modifier = Modifier.size(17.dp))
-                        }
-                    }
-                    subs.forEach { sub ->
-                        HorizontalDivider(thickness = 0.5.dp, color = colors.borderSub)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(colors.canvasBg.copy(alpha = 0.5f))
-                                .padding(start = 36.dp, end = 16.dp, top = 9.dp, bottom = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(sub.name, fontSize = 13.sp, color = colors.textMedium, modifier = Modifier.weight(1f))
-                            IconButton(onClick = { onDeleteCategory(sub) }, modifier = Modifier.size(26.dp)) {
-                                Icon(Icons.Outlined.Delete, contentDescription = "Delete Sub", tint = colors.textLight, modifier = Modifier.size(15.dp))
-                            }
-                        }
-                    }
-                    HorizontalDivider(thickness = 0.5.dp, color = colors.borderMain)
-                }
-            }
-        }
-    }
-
-    if (showAddModal) {
-        var name by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { showAddModal = false },
-            title = { Text(if (showAddDialog == null) "Add Category" else "Add Subcategory", fontSize = 16.sp) },
-            text = {
-                OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name") }, singleLine = true)
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    if (name.isNotBlank()) {
-                        onAddCategory(name, "", typeTab, showAddDialog)
-                    }
-                    showAddModal = false
-                }) { Text("Save", color = colors.accent) }
-            },
-            dismissButton = { TextButton(onClick = { showAddModal = false }) { Text("Cancel") } }
-        )
-    }
-}
-
-@Composable
 private fun BackupRestoreSubPage(
     onExportExcel: () -> Unit,
     onExportJsonBackup: () -> Unit,
@@ -820,10 +694,16 @@ private fun BackupRestoreSubPage(
 }
 
 @Composable
-private fun CalcBoxSubPage(onBack: () -> Unit) {
+private fun CalcBoxSubPage(
+    settings: AppSettings,
+    onBack: () -> Unit
+) {
     val colors = LocalMoneyColors.current
     var expr by remember { mutableStateOf("") }
     val evalResult = remember(expr) { evaluateMathExpression(expr) }
+    val formattedExpr = remember(expr, settings.currencyIso) {
+        if (expr.isEmpty()) "0" else AmountFormatter.formatExpressionWithCommas(expr, settings.currencyIso)
+    }
 
     Column(modifier = Modifier.fillMaxSize().background(colors.canvasBg)) {
         SubPageTopBar(title = "CalcBox", onBack = onBack)
@@ -837,14 +717,14 @@ private fun CalcBoxSubPage(onBack: () -> Unit) {
             horizontalAlignment = Alignment.End
         ) {
             Text(
-                text = expr.ifEmpty { "0" },
+                text = formattedExpr,
                 fontSize = 32.sp,
                 color = colors.textPrimary,
                 textAlign = TextAlign.End
             )
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = evalResult?.let { "= ${String.format(Locale.US, "%.2f", it)}" } ?: "",
+                text = evalResult?.let { "= ${AmountFormatter.formatPlainAmount(it, settings)}" } ?: "",
                 fontSize = 20.sp,
                 color = colors.accent
             )

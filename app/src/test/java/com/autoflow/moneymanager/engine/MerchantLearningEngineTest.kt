@@ -148,6 +148,24 @@ class FakeMerchantRuleDao : MerchantRuleDao {
         rules.removeAll { it.id == id }
     }
 
+    override suspend fun renameSubcategoryInRules(parentCategoryId: Long, oldName: String, newName: String) {
+        rules.replaceAll { r ->
+            if (r.categoryId == parentCategoryId && r.subcategoryName == oldName) r.copy(subcategoryName = newName) else r
+        }
+    }
+
+    override suspend fun clearSubcategoryInRules(parentCategoryId: Long, oldName: String) {
+        rules.replaceAll { r ->
+            if (r.categoryId == parentCategoryId && r.subcategoryName == oldName) r.copy(subcategoryName = null) else r
+        }
+    }
+
+    override suspend fun reassignCategory(fromCategoryId: Long, toCategoryId: Long) {
+        rules.replaceAll { r ->
+            if (r.categoryId == fromCategoryId) r.copy(categoryId = toCategoryId, subcategoryName = null) else r
+        }
+    }
+
     override suspend fun deleteAll() {
         rules.clear()
     }

@@ -14,6 +14,14 @@ import com.autoflow.moneymanager.data.local.entity.TransactionWithDetails
 import kotlinx.coroutines.flow.Flow
 import java.util.Calendar
 
+data class ExpenseSplitSpec(
+    val myAmount: Double,
+    val othersAmount: Double,
+    val othersCategoryId: Long,
+    val othersSubcategoryName: String? = null,
+    val othersNote: String = ""
+)
+
 class MoneyRepository(
     private val db: MoneyManagerDatabase,
     private val onDataChanged: () -> Unit = {}
@@ -224,6 +232,44 @@ class MoneyRepository(
         }.also { onDataChanged() }
     }
 
+    /**
+     * Atomically saves/updates an expense transaction split into two separate ledger entries:
+     * one for the user's personal share ([myTx]) and one for what was spent on others/friends/family
+     * ([othersTx]), keeping the bank account balance deduction equal to `myTx.amount + othersTx.amount`.
+     */
+    suspend fun saveSplitTransactions(
+        oldTx: TransactionEntity?,
+        myTx: TransactionEntity,
+        othersTx: TransactionEntity
+    ) {
+        db.withTransaction {
+            if (oldTx != null && oldTx.id != 0L) {
+                if (oldTx.isConfirmed) {
+                    applyBalanceImpact(oldTx, multiplier = -1.0)
+                }
+                transactionDao.update(myTx)
+            } else {
+                transactionDao.insert(myTx)
+            }
+            if (myTx.isConfirmed) {
+                applyBalanceImpact(myTx, multiplier = 1.0)
+            }
+
+            transactionDao.insert(othersTx)
+            if (othersTx.isConfirmed) {
+                applyBalanceImpact(othersTx, multiplier = 1.0)
+            }
+
+            if (myTx.tags.isNotBlank()) {
+                myTx.tags.split(",").map { it.trim() }.filter { it.isNotBlank() }.forEach { tagName ->
+                    val existing = tagDao.getAllTags().firstOrNull { it.name.equals(tagName, ignoreCase = true) }
+                    if (existing == null) tagDao.insert(TagEntity(name = tagName))
+                }
+            }
+        }
+        onDataChanged()
+    }
+
     suspend fun updateTransaction(oldTx: TransactionEntity, newTx: TransactionEntity) {
         db.withTransaction {
             if (oldTx.isConfirmed) {
@@ -340,15 +386,44 @@ class MoneyRepository(
 
     suspend fun addCategory(category: CategoryEntity): Long = categoryDao.insert(category)
 
-    suspend fun updateCategory(category: CategoryEntity) = categoryDao.update(category)
+    suspend fun updateCategory(category: CategoryEntity) {
+        db.withTransaction {
+            val old = categoryDao.getCategoryById(category.id)
+            categoryDao.update(category)
+            if (old != null && old.parentId != null && old.name != category.name) {
+                transactionDao.renameSubcategoryInTransactions(old.parentId, old.name, category.name)
+                ruleDao.renameSubcategoryInRules(old.parentId, old.name, category.name)
+            }
+        }
+        onDataChanged()
+    }
+
+    suspend fun reorderCategories(reordered: List<CategoryEntity>) {
+        if (reordered.isEmpty()) return
+        db.withTransaction {
+            categoryDao.updateAll(reordered)
+        }
+    }
 
     suspend fun deleteCategory(category: CategoryEntity) {
         db.withTransaction {
             if (category.parentId == null) {
+                val allOfType = categoryDao.getAllCategories().filter { it.type == category.type && it.parentId == null && it.id != category.id }
+                val fallback = allOfType.firstOrNull { it.name.equals("Other", ignoreCase = true) } ?: allOfType.firstOrNull()
+                if (fallback == null) {
+                    // Never delete the very last main category of a type so transactions keep a valid foreign key
+                    return@withTransaction
+                }
+                transactionDao.reassignCategory(category.id, fallback.id)
+                ruleDao.reassignCategory(category.id, fallback.id)
                 categoryDao.deleteSubcategories(category.id)
+            } else {
+                transactionDao.clearSubcategoryInTransactions(category.parentId, category.name)
+                ruleDao.clearSubcategoryInRules(category.parentId, category.name)
             }
             categoryDao.delete(category)
         }
+        onDataChanged()
     }
 
     suspend fun upsertBudget(budget: BudgetEntity): Long = budgetDao.upsert(budget)

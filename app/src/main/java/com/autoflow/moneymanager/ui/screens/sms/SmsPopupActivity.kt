@@ -65,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import com.autoflow.moneymanager.MoneyManagerApp
+import com.autoflow.moneymanager.data.repository.ExpenseSplitSpec
 import com.autoflow.moneymanager.data.local.AppSettings
 import com.autoflow.moneymanager.data.local.entity.AccountEntity
 import com.autoflow.moneymanager.data.local.entity.CategoryEntity
@@ -238,46 +239,114 @@ class SmsPopupActivity : ComponentActivity() {
                             recentNotes = recentNotes,
                             settings = settings,
                             onSelectCurrency = settingsManager::setCurrency,
-                            onAddCategory = { n, icon, t, parent ->
+                            onAddCategory = { n, icon, t, parent, colorHex ->
                                 scope.launch {
-                                    val nextSeq = (categories.maxOfOrNull { it.orderSeq } ?: 0) + 1
+                                    val nextSeq = (categories
+                                        .filter { it.type == t && it.parentId == parent }
+                                        .maxOfOrNull { it.orderSeq } ?: 0) + 1
                                     repository.addCategory(
-                                        CategoryEntity(name = n.trim(), icon = icon, type = t, parentId = parent, orderSeq = nextSeq)
+                                        CategoryEntity(
+                                            name = n.trim(),
+                                            icon = icon.trim(),
+                                            type = t,
+                                            parentId = parent,
+                                            orderSeq = nextSeq,
+                                            colorHex = colorHex
+                                        )
                                     )
                                 }
+                            },
+                            onUpdateCategory = { updated ->
+                                scope.launch { repository.updateCategory(updated.copy(name = updated.name.trim(), icon = updated.icon.trim())) }
+                            },
+                            onReorderCategories = { subset ->
+                                scope.launch { repository.reorderCategories(MainViewModel.computeReorderedCategories(subset)) }
+                            },
+                            onDeleteCategory = { cat ->
+                                scope.launch { repository.deleteCategory(cat) }
                             },
                             onAddTag = { name ->
                                 scope.launch { repository.insertTag(name) }
                             },
-                            onSave = { ex, t, amt, accId, toId, catId, sub, fee, n, desc, tgs, photo, rep, inst, bm, ts ->
+                            onSave = { ex, t, amt, accId, toId, catId, sub, fee, n, desc, tgs, photo, rep, inst, bm, ts, splitSpec ->
                                 savingInProgress = true
                                 scope.launch {
                                     val oldTx = ex ?: fallbackEntity
-                                    val updatedTx = oldTx.copy(
-                                        type = t,
-                                        amount = amt,
-                                        accountId = accId,
-                                        toAccountId = if (t == TransactionType.TRANSFER) toId else null,
-                                        categoryId = catId,
-                                        subcategoryName = sub,
-                                        feeAmount = fee,
-                                        payee = merchant,
-                                        note = n.trim(),
-                                        description = desc.trim(),
-                                        tags = tgs.trim(),
-                                        photoUri = photo,
-                                        repeatType = rep,
-                                        installmentMonths = inst,
-                                        isBookmarked = bm,
-                                        timestamp = ts,
-                                        isConfirmed = true,
-                                        isAutoDetected = true,
-                                        currencySymbol = settings.currencySymbol
-                                    )
-                                    if (oldTx.id != 0L) {
-                                        repository.updateTransaction(oldTx, updatedTx)
+                                    if (splitSpec != null && t == TransactionType.EXPENSE && splitSpec.myAmount > 0.0 && splitSpec.othersAmount > 0.0) {
+                                        val myTx = oldTx.copy(
+                                            type = TransactionType.EXPENSE,
+                                            amount = splitSpec.myAmount,
+                                            accountId = accId,
+                                            toAccountId = null,
+                                            categoryId = catId,
+                                            subcategoryName = sub,
+                                            feeAmount = 0.0,
+                                            payee = merchant,
+                                            note = n.trim(),
+                                            description = desc.trim(),
+                                            tags = tgs.trim(),
+                                            photoUri = photo,
+                                            repeatType = "NONE",
+                                            installmentMonths = 1,
+                                            isBookmarked = bm,
+                                            timestamp = ts,
+                                            isConfirmed = true,
+                                            isAutoDetected = true,
+                                            currencySymbol = settings.currencySymbol
+                                        )
+                                        val othersNoteResolved = splitSpec.othersNote.trim().ifBlank {
+                                            val base = n.trim()
+                                            if (base.isNotBlank()) "$base (Others)" else "Paid for others"
+                                        }
+                                        val othersTx = TransactionEntity(
+                                            id = 0L,
+                                            type = TransactionType.EXPENSE,
+                                            amount = splitSpec.othersAmount,
+                                            accountId = accId,
+                                            toAccountId = null,
+                                            categoryId = splitSpec.othersCategoryId,
+                                            payee = merchant,
+                                            note = othersNoteResolved,
+                                            description = desc.trim(),
+                                            tags = tgs.trim(),
+                                            timestamp = ts,
+                                            isAutoDetected = true,
+                                            isConfirmed = true,
+                                            subcategoryName = splitSpec.othersSubcategoryName,
+                                            currencySymbol = settings.currencySymbol
+                                        )
+                                        repository.saveSplitTransactions(
+                                            oldTx = oldTx.takeIf { it.id != 0L },
+                                            myTx = myTx,
+                                            othersTx = othersTx
+                                        )
                                     } else {
-                                        repository.saveTransaction(updatedTx)
+                                        val updatedTx = oldTx.copy(
+                                            type = t,
+                                            amount = amt,
+                                            accountId = accId,
+                                            toAccountId = if (t == TransactionType.TRANSFER) toId else null,
+                                            categoryId = catId,
+                                            subcategoryName = sub,
+                                            feeAmount = fee,
+                                            payee = merchant,
+                                            note = n.trim(),
+                                            description = desc.trim(),
+                                            tags = tgs.trim(),
+                                            photoUri = photo,
+                                            repeatType = rep,
+                                            installmentMonths = inst,
+                                            isBookmarked = bm,
+                                            timestamp = ts,
+                                            isConfirmed = true,
+                                            isAutoDetected = true,
+                                            currencySymbol = settings.currencySymbol
+                                        )
+                                        if (oldTx.id != 0L) {
+                                            repository.updateTransaction(oldTx, updatedTx)
+                                        } else {
+                                            repository.saveTransaction(updatedTx)
+                                        }
                                     }
                                     if (t != TransactionType.TRANSFER) {
                                         learningEngine.learnRule(

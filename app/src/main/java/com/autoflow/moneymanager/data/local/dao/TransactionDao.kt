@@ -99,4 +99,13 @@ interface TransactionDao {
 
     @Query("UPDATE transactions SET isConfirmed = 1 WHERE id = :id")
     suspend fun confirmTransaction(id: Long)
+
+    @Query("UPDATE transactions SET subcategoryName = :newName WHERE categoryId = :parentCategoryId AND subcategoryName = :oldName")
+    suspend fun renameSubcategoryInTransactions(parentCategoryId: Long, oldName: String, newName: String)
+
+    @Query("UPDATE transactions SET subcategoryName = NULL WHERE categoryId = :parentCategoryId AND subcategoryName = :oldName")
+    suspend fun clearSubcategoryInTransactions(parentCategoryId: Long, oldName: String)
+
+    @Query("UPDATE transactions SET categoryId = :toCategoryId, subcategoryName = NULL WHERE categoryId = :fromCategoryId")
+    suspend fun reassignCategory(fromCategoryId: Long, toCategoryId: Long)
 }

@@ -53,6 +53,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.autoflow.moneymanager.ui.components.CommaAmountVisualTransformation
 import com.autoflow.moneymanager.data.local.AppSettings
 import com.autoflow.moneymanager.data.local.entity.BudgetEntity
 import com.autoflow.moneymanager.data.local.entity.CategoryEntity
@@ -434,6 +435,7 @@ fun BudgetSettingDialog(
                     onValueChange = { input = it },
                     label = { Text("Monthly Amount (${settings.currencySymbol})") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    visualTransformation = CommaAmountVisualTransformation(settings.currencyIso),
                     singleLine = true
                 )
             },
