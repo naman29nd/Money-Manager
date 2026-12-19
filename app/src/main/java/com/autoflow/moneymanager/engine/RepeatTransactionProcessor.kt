@@ -5,6 +5,7 @@ import com.autoflow.moneymanager.MoneyManagerApp
 import com.autoflow.moneymanager.data.local.MoneyManagerDatabase
 import com.autoflow.moneymanager.data.local.entity.TransactionEntity
 import com.autoflow.moneymanager.data.repository.MoneyRepository
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -22,6 +23,12 @@ object RepeatTransactionProcessor {
     private const val KEY_PREFIX = "last_repeat_ts_"
     private const val MAX_OCCURRENCES_PER_PASS = 60
     private val processMutex = Mutex()
+
+    /**
+     * Runs [block] exclusively with respect to [processDueRepeats], e.g. across DB reset/restore
+     * and repeat-state preference updates.
+     */
+    suspend fun <T> withLock(block: suspend () -> T): T = processMutex.withLock { block() }
 
     fun clearState(context: Context) {
         context.applicationContext
@@ -76,43 +83,45 @@ object RepeatTransactionProcessor {
             if (templates.isEmpty()) return@withLock
 
             for (template in templates) {
-                val field = repeatFieldFor(template.repeatType) ?: continue
+                try {
+                    val field = repeatFieldFor(template.repeatType) ?: continue
 
-                val key = "$KEY_PREFIX${template.id}"
-                val lastProcessed = prefs.getLong(key, template.timestamp)
-                val baseCal = Calendar.getInstance().apply { timeInMillis = template.timestamp }
+                    val key = "$KEY_PREFIX${template.id}"
+                    val lastProcessed = prefs.getLong(key, template.timestamp)
+                    val baseCal = Calendar.getInstance().apply { timeInMillis = template.timestamp }
 
-                var latestGenerated = lastProcessed
-                var generatedCount = 0
-                var step = 1
+                    var generatedCount = 0
+                    var step = 1
 
-                while (true) {
-                    val occCal = (baseCal.clone() as Calendar).apply { add(field, step) }
-                    val occMs = occCal.timeInMillis
-                    step++
-                    if (occMs > nowMs) break
-                    if (occMs <= lastProcessed) continue
+                    while (true) {
+                        val occCal = (baseCal.clone() as Calendar).apply { add(field, step) }
+                        val occMs = occCal.timeInMillis
+                        step++
+                        if (occMs > nowMs) break
+                        if (occMs <= lastProcessed) continue
 
-                    repo.saveTransaction(
-                        template.copy(
-                            id = 0L,
-                            timestamp = occMs,
-                            repeatType = "NONE",
-                            installmentMonths = 1,
-                            smsRaw = null,
-                            smsSender = null,
-                            isAutoDetected = false,
-                            isConfirmed = true,
-                            isBookmarked = false
+                        repo.saveTransaction(
+                            template.copy(
+                                id = 0L,
+                                timestamp = occMs,
+                                repeatType = "NONE",
+                                installmentMonths = 1,
+                                smsRaw = null,
+                                smsSender = null,
+                                isAutoDetected = false,
+                                isConfirmed = true,
+                                isBookmarked = false
+                            )
                         )
-                    )
-                    latestGenerated = occMs
-                    generatedCount++
-                    if (generatedCount >= MAX_OCCURRENCES_PER_PASS) break
-                }
-
-                if (latestGenerated > lastProcessed) {
-                    prefs.edit().putLong(key, latestGenerated).apply()
+                        // Checkpoint immediately after each persisted occurrence to prevent duplicates on partial failure
+                        prefs.edit().putLong(key, occMs).commit()
+                        generatedCount++
+                        if (generatedCount >= MAX_OCCURRENCES_PER_PASS) break
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Exception) {
+                    // Isolate template failures so remaining templates continue processing
                 }
             }
         }

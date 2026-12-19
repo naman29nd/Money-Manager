@@ -633,9 +633,9 @@ private fun AccountDetailView(
                         val monthGroups = remember(snapPeriodTxs, activeYear, settings.monthStartDay, account.id) {
                             val bounds = (0..11).map { m ->
                                 val mc = Calendar.getInstance().apply {
+                                    set(Calendar.DAY_OF_MONTH, 1)
                                     set(Calendar.YEAR, activeYear)
                                     set(Calendar.MONTH, m)
-                                    set(Calendar.DAY_OF_MONTH, 1)
                                     set(Calendar.HOUR_OF_DAY, 0)
                                     set(Calendar.MINUTE, 0)
                                     set(Calendar.SECOND, 0)

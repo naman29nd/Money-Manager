@@ -654,14 +654,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             if (wasPending && type != TransactionType.TRANSFER) {
-                app.merchantLearningEngine.learnRule(
-                    merchant = resolvedPayee.ifBlank { note.trim() },
-                    categoryId = categoryId,
-                    accountId = accountId,
-                    defaultNote = note.trim(),
-                    subcategoryName = subcategoryName,
-                    lastAmount = amount
+                val merchantKey = resolvedPayee.ifBlank { note.trim() }
+                val existingRule = repository.getRuleByPattern(
+                    app.merchantLearningEngine.normalizeMerchant(merchantKey)
                 )
+                val existingCatType = existingRule?.let { repository.getCategoryById(it.categoryId)?.type }
+                val wouldOverwriteExpenseWithIncome =
+                    existingCatType == TransactionType.EXPENSE && type == TransactionType.INCOME
+                if (!wouldOverwriteExpenseWithIncome) {
+                    app.merchantLearningEngine.learnRule(
+                        merchant = merchantKey,
+                        categoryId = categoryId,
+                        accountId = accountId,
+                        defaultNote = note.trim(),
+                        subcategoryName = subcategoryName,
+                        lastAmount = amount
+                    )
+                }
             }
         }
     }
@@ -800,7 +809,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             repository.deleteTransaction(item.transaction)
             val acc = item.account
             val cleanSuffix = suffix.filter { it.isDigit() }
-            if (acc != null && acc.accountNumberSuffix?.filter { it.isDigit() } == cleanSuffix) {
+            if (acc != null && com.autoflow.moneymanager.engine.SmsPipelineProcessor.suffixesMatch(acc.accountNumberSuffix, suffix)) {
                 repository.updateAccount(acc.copy(ignoreAutoSms = true))
             } else {
                 val isCard = acc?.type == AccountType.CARD
@@ -822,8 +831,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun unlockWithPin(pin: String): Boolean {
-        val saved = settings.value.passcodePin
-        return if (saved == null || saved == pin) {
+        return if (settingsManager.verifyPasscodePin(pin)) {
             _isLocked.value = false
             true
         } else false
@@ -835,9 +843,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun resetAllData() {
         viewModelScope.launch {
-            settingsManager.resetToDefaults()
-            repository.resetAllData()
-            RepeatTransactionProcessor.clearState(app)
+            RepeatTransactionProcessor.withLock {
+                settingsManager.resetToDefaults()
+                repository.resetAllData()
+                RepeatTransactionProcessor.clearState(app)
+            }
             _filter.value = TransactionFilter()
             _multiSelectIds.value = emptySet()
             _selectedCalendarDay.value = null
@@ -1034,13 +1044,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     suspend fun importMmbakBackup(uri: Uri): Result<com.autoflow.moneymanager.data.backup.MmbakImportResult> =
         withContext(Dispatchers.IO) {
             runCatching {
-                com.autoflow.moneymanager.data.backup.RealbyteMmbakImporter.importFromUri(
-                    context = app,
-                    uri = uri,
-                    roomDb = app.database,
-                    settingsManager = settingsManager
-                ).also {
-                    RepeatTransactionProcessor.clearState(app)
+                RepeatTransactionProcessor.withLock {
+                    com.autoflow.moneymanager.data.backup.RealbyteMmbakImporter.importFromUri(
+                        context = app,
+                        uri = uri,
+                        roomDb = app.database,
+                        settingsManager = settingsManager
+                    ).also {
+                        RepeatTransactionProcessor.clearState(app)
+                    }
+                }.also {
                     com.autoflow.moneymanager.ui.widget.MoneyWidgetUpdater.refreshAll(app)
                 }
             }
@@ -1062,7 +1075,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             var importedCount = 0
             val restoredTemplates = mutableListOf<TransactionEntity>()
-            app.database.withTransaction {
+            RepeatTransactionProcessor.withLock {
+                app.database.withTransaction {
                 val accDao = app.database.accountDao()
                 val catDao = app.database.categoryDao()
                 val txDao = app.database.transactionDao()
@@ -1358,17 +1372,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
             }
-            RepeatTransactionProcessor.clearState(app)
-            RepeatTransactionProcessor.seedStateAfterRestore(app, restoredTemplates)
+                RepeatTransactionProcessor.clearState(app)
+                RepeatTransactionProcessor.seedStateAfterRestore(app, restoredTemplates)
+            }
             com.autoflow.moneymanager.ui.widget.MoneyWidgetUpdater.refreshAll(app)
             importedCount
         }
     }
 
+    @Volatile
+    var lastExportSavedToDownloads: Boolean = false
+        private set
+
     private fun saveExportFile(fileName: String, mimeType: String, content: String): Uri {
         val exportDir = File(app.cacheDir, "exports").apply { mkdirs() }
         val file = File(exportDir, fileName)
         file.writeText(content)
+        lastExportSavedToDownloads = false
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             runCatching {
@@ -1380,8 +1400,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val resolver = app.contentResolver
                 val mediaUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
                 if (mediaUri != null) {
-                    resolver.openOutputStream(mediaUri)?.use { it.write(content.toByteArray()) }
+                    val out = resolver.openOutputStream(mediaUri)
+                    if (out != null) {
+                        out.use { it.write(content.toByteArray()) }
+                        lastExportSavedToDownloads = true
+                    }
                 }
+            }.onFailure { err ->
+                android.util.Log.w("MainViewModel", "Failed to write export to MediaStore Downloads", err)
             }
         }
         return FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", file)

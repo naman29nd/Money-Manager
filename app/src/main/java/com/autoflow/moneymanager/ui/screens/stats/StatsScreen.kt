@@ -660,9 +660,9 @@ private fun StatsCategoryDetailScreen(
         val buckets = DoubleArray(12)
         val monthBounds = List(12) { m ->
             val mc = Calendar.getInstance().apply {
+                set(Calendar.DAY_OF_MONTH, 1)
                 set(Calendar.YEAR, selectedYear)
                 set(Calendar.MONTH, m)
-                set(Calendar.DAY_OF_MONTH, 1)
                 set(Calendar.HOUR_OF_DAY, 0)
                 set(Calendar.MINUTE, 0)
                 set(Calendar.SECOND, 0)
@@ -670,12 +670,30 @@ private fun StatsCategoryDetailScreen(
             }
             MainViewModel.getBillingPeriodBounds(mc, settings.monthStartDay)
         }
+        val prevDecBound = if (settings.monthStartDay > 1) {
+            val pc = Calendar.getInstance().apply {
+                set(Calendar.DAY_OF_MONTH, 1)
+                set(Calendar.YEAR, selectedYear - 1)
+                set(Calendar.MONTH, Calendar.DECEMBER)
+                set(Calendar.HOUR_OF_DAY, 0)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            MainViewModel.getBillingPeriodBounds(pc, settings.monthStartDay)
+        } else null
+        val txCal = Calendar.getInstance()
         allTransactions.forEach { item ->
             val tx = item.transaction
             if (tx.isConfirmed && tx.type == selectedType && tx.categoryId == category.id) {
                 val m = monthBounds.indexOfFirst { (s, e) -> tx.timestamp in s..e }
                 if (m in 0..11) {
                     buckets[m] += tx.amount
+                } else if (prevDecBound != null && tx.timestamp in prevDecBound.first..prevDecBound.second) {
+                    txCal.timeInMillis = tx.timestamp
+                    if (txCal.get(Calendar.YEAR) == selectedYear) {
+                        buckets[0] += tx.amount
+                    }
                 }
             }
         }

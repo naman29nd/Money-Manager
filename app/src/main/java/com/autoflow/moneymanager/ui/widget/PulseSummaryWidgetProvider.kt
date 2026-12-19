@@ -10,6 +10,7 @@ import com.autoflow.moneymanager.MoneyManagerApp
 import com.autoflow.moneymanager.R
 import com.autoflow.moneymanager.data.local.MoneyManagerDatabase
 import com.autoflow.moneymanager.data.local.SettingsManager
+import com.autoflow.moneymanager.data.local.entity.TransactionEntity
 import com.autoflow.moneymanager.data.local.entity.TransactionType
 import com.autoflow.moneymanager.data.repository.MoneyRepository
 import kotlinx.coroutines.CoroutineScope
@@ -72,17 +73,25 @@ class PulseSummaryWidgetProvider : AppWidgetProvider() {
             val (monthStart, monthEnd) = WidgetDateHelper.monthWindow(now, settings.monthStartDay)
             val (dayStart, dayEnd) = WidgetDateHelper.dayWindow(now)
 
-            val monthIncome = repo.getConfirmedTotalByTypeBetween(TransactionType.INCOME, monthStart, monthEnd)
-            val monthTransferExp = if (settings.transferAsExpense) {
-                repo.getConfirmedTotalByTypeBetween(TransactionType.TRANSFER, monthStart, monthEnd)
-            } else 0.0
-            val monthExpense = repo.getConfirmedTotalByTypeBetween(TransactionType.EXPENSE, monthStart, monthEnd) + monthTransferExp
+            val allRaw = MoneyManagerDatabase.getDatabase(context)
+                .transactionDao()
+                .getAllTransactionsRaw()
+            val allConfirmed = allRaw.filter { it.isConfirmed }
+
+            fun expenseContribution(tx: TransactionEntity): Double = when (tx.type) {
+                TransactionType.EXPENSE -> tx.amount
+                TransactionType.TRANSFER -> if (settings.transferAsExpense) tx.amount + tx.feeAmount else tx.feeAmount
+                TransactionType.INCOME -> 0.0
+            }
+
+            val monthTxs = allConfirmed.filter { it.timestamp in monthStart..monthEnd }
+            val todayTxs = allConfirmed.filter { it.timestamp in dayStart..dayEnd }
+
+            val monthIncome = monthTxs.filter { it.type == TransactionType.INCOME }.sumOf { it.amount }
+            val monthExpense = monthTxs.sumOf(::expenseContribution)
             val monthNet = monthIncome - monthExpense
-            val todayTransferExp = if (settings.transferAsExpense) {
-                repo.getConfirmedTotalByTypeBetween(TransactionType.TRANSFER, dayStart, dayEnd)
-            } else 0.0
-            val todayExpense = repo.getConfirmedTotalByTypeBetween(TransactionType.EXPENSE, dayStart, dayEnd) + todayTransferExp
-            val pendingCount = repo.getPendingTransactionsCount()
+            val todayExpense = todayTxs.sumOf(::expenseContribution)
+            val pendingCount = allRaw.count { !it.isConfirmed }
             val periodTitle = SimpleDateFormat("MMM yyyy", Locale.ENGLISH).format(Date(now))
 
             for (appWidgetId in appWidgetIds) {

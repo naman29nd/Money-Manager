@@ -49,7 +49,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -73,6 +72,7 @@ import com.autoflow.moneymanager.data.local.entity.CategoryEntity
 import com.autoflow.moneymanager.data.local.entity.TransactionEntity
 import com.autoflow.moneymanager.data.local.entity.TransactionType
 import com.autoflow.moneymanager.data.local.entity.TransactionWithDetails
+import com.autoflow.moneymanager.engine.SmsPipelineProcessor
 import com.autoflow.moneymanager.ui.components.SmsIgnoreOptionsDialog
 import com.autoflow.moneymanager.ui.screens.entry.TransactionEntryScreen
 import com.autoflow.moneymanager.ui.theme.LocalMoneyColors
@@ -104,6 +104,8 @@ class SmsPopupActivity : ComponentActivity() {
         private const val EXTRA_ACCOUNT_SUFFIX = "extra_default_suffix"
         private const val EXTRA_IS_CARD = "extra_is_card"
         private const val EXTRA_TIMESTAMP = "extra_timestamp"
+        private const val STATE_ACTIVE_INTENT = "state_active_intent"
+        private const val STATE_PENDING_INTENTS = "state_pending_intents"
 
         fun buildIntent(
             context: Context,
@@ -149,7 +151,28 @@ class SmsPopupActivity : ComponentActivity() {
             setTurnScreenOn(true)
         }
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        activeIntentState.value = intent
+        val restoredActive = savedInstanceState?.let { bundle ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                bundle.getParcelable(STATE_ACTIVE_INTENT, Intent::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                bundle.getParcelable(STATE_ACTIVE_INTENT)
+            }
+        }
+        val restoredQueue = savedInstanceState?.let { bundle ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                bundle.getParcelableArrayList(STATE_PENDING_INTENTS, Intent::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                bundle.getParcelableArrayList(STATE_PENDING_INTENTS)
+            }
+        }
+        activeIntentState.value = restoredActive ?: intent
+        if (!restoredQueue.isNullOrEmpty()) {
+            pendingIntentQueue.clear()
+            pendingIntentQueue.addAll(restoredQueue)
+            queuedCountState.value = pendingIntentQueue.size
+        }
 
         val app = application as MoneyManagerApp
         val repository = app.repository
@@ -226,21 +249,38 @@ class SmsPopupActivity : ComponentActivity() {
                     if (!savingInProgress) closePopupAndReturn()
                 }
 
+                val displayState = PopupDisplayState(
+                    txId = txId,
+                    isKnownRepeat = isKnownRepeat,
+                    fullMode = showFullEditor,
+                    merchant = merchant,
+                    amount = amount,
+                    txType = txType,
+                    accountId = accountId,
+                    categoryId = categoryId,
+                    defaultNote = defaultNote,
+                    accountSuffix = accountSuffix,
+                    isCardSms = isCardSms,
+                    timestamp = timestamp,
+                    effectiveDetails = effectiveDetails,
+                    fallbackEntity = fallbackEntity
+                )
+
                 Box(modifier = Modifier.fillMaxSize()) {
                     AnimatedContent(
-                        targetState = showFullEditor,
+                        targetState = displayState,
+                        contentKey = { Triple(it.txId, it.isKnownRepeat, it.fullMode) },
                         transitionSpec = {
                             fadeIn(MoneyMotion.Tween180).togetherWith(fadeOut(MoneyMotion.Tween140))
                         },
                         label = "SmsPopupModeSwitch"
-                    ) { fullMode ->
-                        key(txId, isKnownRepeat) {
-                            if (fullMode) {
-                                TransactionEntryScreen(
-                                existing = effectiveDetails,
-                                initialType = txType,
-                                initialTimestamp = timestamp,
-                                initialAccountId = accountId,
+                    ) { state ->
+                        if (state.fullMode) {
+                            TransactionEntryScreen(
+                                existing = state.effectiveDetails,
+                                initialType = state.txType,
+                                initialTimestamp = state.timestamp,
+                                initialAccountId = state.accountId,
                                 initialToAccountId = null,
                                 accounts = accounts,
                                 categories = categories,
@@ -281,11 +321,12 @@ class SmsPopupActivity : ComponentActivity() {
                                     if (savingInProgress) return@TransactionEntryScreen
                                     savingInProgress = true
                                     scope.launch {
-                                        val oldTx = if (txId > 0L && loadedTx == null) {
-                                            repository.getTransactionById(txId)?.transaction ?: (ex ?: fallbackEntity)
+                                        val oldTx = if (state.txId > 0L && loadedTx?.transaction?.id != state.txId) {
+                                            repository.getTransactionById(state.txId)?.transaction ?: (ex ?: state.fallbackEntity)
                                         } else {
-                                            ex ?: fallbackEntity
+                                            ex ?: state.fallbackEntity
                                         }
+                                        val trimmedNote = n.trim()
                                         if (splitSpec != null && t == TransactionType.EXPENSE && splitSpec.myAmount > 0.0 && splitSpec.othersAmount > 0.0) {
                                             val myTx = oldTx.copy(
                                                 type = TransactionType.EXPENSE,
@@ -295,8 +336,8 @@ class SmsPopupActivity : ComponentActivity() {
                                                 categoryId = catId,
                                                 subcategoryName = sub,
                                                 feeAmount = 0.0,
-                                                payee = merchant,
-                                                note = n.trim(),
+                                                payee = state.merchant,
+                                                note = trimmedNote,
                                                 description = desc.trim(),
                                                 tags = tgs.trim(),
                                                 photoUri = photo,
@@ -309,8 +350,7 @@ class SmsPopupActivity : ComponentActivity() {
                                                 currencySymbol = settings.currencySymbol
                                             )
                                             val othersNoteResolved = splitSpec.othersNote.trim().ifBlank {
-                                                val base = n.trim()
-                                                if (base.isNotBlank()) "$base (Others)" else "Paid for others"
+                                                if (trimmedNote.isNotBlank()) "$trimmedNote (Others)" else "Paid for others"
                                             }
                                             val othersTx = TransactionEntity(
                                                 id = 0L,
@@ -319,7 +359,7 @@ class SmsPopupActivity : ComponentActivity() {
                                                 accountId = accId,
                                                 toAccountId = null,
                                                 categoryId = splitSpec.othersCategoryId,
-                                                payee = merchant,
+                                                payee = state.merchant,
                                                 note = othersNoteResolved,
                                                 description = desc.trim(),
                                                 tags = tgs.trim(),
@@ -343,8 +383,8 @@ class SmsPopupActivity : ComponentActivity() {
                                                 categoryId = catId,
                                                 subcategoryName = sub,
                                                 feeAmount = fee,
-                                                payee = merchant,
-                                                note = n.trim(),
+                                                payee = state.merchant,
+                                                note = trimmedNote,
                                                 description = desc.trim(),
                                                 tags = tgs.trim(),
                                                 photoUri = photo,
@@ -363,13 +403,19 @@ class SmsPopupActivity : ComponentActivity() {
                                             }
                                         }
                                         if (t != TransactionType.TRANSFER) {
+                                            val categoryTypeMap = categories.associate { it.id to it.type }
                                             learningEngine.learnRule(
-                                                merchant = merchant,
+                                                merchant = state.merchant,
                                                 categoryId = catId,
                                                 accountId = accId,
-                                                defaultNote = n.trim(),
+                                                defaultNote = trimmedNote,
                                                 subcategoryName = sub,
-                                                lastAmount = amt
+                                                lastAmount = amt,
+                                                clearNote = trimmedNote.isEmpty() && oldTx.note.isNotBlank(),
+                                                clearSubcategory = sub == null && oldTx.subcategoryName != null,
+                                                transactionType = t,
+                                                categoryTypeById = { id -> categoryTypeMap[id] },
+                                                incrementHit = !state.isKnownRepeat
                                             )
                                         }
                                         closePopupAndReturn()
@@ -388,10 +434,10 @@ class SmsPopupActivity : ComponentActivity() {
                                     if (!savingInProgress) closePopupAndReturn()
                                 },
                                 isSmsReview = true,
-                                smsMerchant = merchant,
-                                smsCategoryPreselected = isKnownRepeat,
-                                smsSuffixToLink = accountSuffix,
-                                smsIsCard = isCardSms,
+                                smsMerchant = state.merchant,
+                                smsCategoryPreselected = state.isKnownRepeat,
+                                smsSuffixToLink = state.accountSuffix,
+                                smsIsCard = state.isCardSms,
                                 onLinkSuffixToAccount = { targetAccId, suffix ->
                                     scope.launch {
                                         repository.linkAccountSuffixIfEmpty(targetAccId, suffix)
@@ -401,8 +447,8 @@ class SmsPopupActivity : ComponentActivity() {
                                     if (savingInProgress) return@TransactionEntryScreen
                                     savingInProgress = true
                                     scope.launch {
-                                        val freshTx = if (txId > 0L) repository.getTransactionById(txId)?.transaction else null
-                                        val targetTx = freshTx ?: effectiveDetails.transaction
+                                        val freshTx = if (state.txId > 0L) repository.getTransactionById(state.txId)?.transaction else null
+                                        val targetTx = freshTx ?: state.effectiveDetails.transaction
                                         if (targetTx.id != 0L) {
                                             repository.deleteTransaction(targetTx)
                                         }
@@ -413,19 +459,19 @@ class SmsPopupActivity : ComponentActivity() {
                                     if (savingInProgress) return@TransactionEntryScreen
                                     savingInProgress = true
                                     scope.launch {
-                                        val freshDetails = if (txId > 0L) repository.getTransactionById(txId) else null
-                                        val targetTx = freshDetails?.transaction ?: effectiveDetails.transaction
+                                        val freshDetails = if (state.txId > 0L) repository.getTransactionById(state.txId) else null
+                                        val targetTx = freshDetails?.transaction ?: state.effectiveDetails.transaction
                                         if (targetTx.id != 0L) {
                                             repository.deleteTransaction(targetTx)
                                         }
-                                        val acc = freshDetails?.account ?: effectiveDetails.account
+                                        val acc = freshDetails?.account ?: state.effectiveDetails.account
                                         val accMatches = acc != null &&
-                                            acc.accountNumberSuffix?.filter { it.isDigit() } == suffix.filter { it.isDigit() }
+                                            SmsPipelineProcessor.suffixesMatch(acc.accountNumberSuffix, suffix)
                                         if (accMatches && acc != null) {
                                             repository.updateAccount(acc.copy(ignoreAutoSms = true))
                                         } else {
-                                            val label = if (isCardSms) "Card XX$suffix" else "Bank A/c XX$suffix"
-                                            settingsManager.addIgnoredSmsSource(suffix, label = label, isCard = isCardSms)
+                                            val label = if (state.isCardSms) "Card XX$suffix" else "Bank A/c XX$suffix"
+                                            settingsManager.addIgnoredSmsSource(suffix, label = label, isCard = state.isCardSms)
                                         }
                                         closePopupAndReturn()
                                     }
@@ -434,22 +480,22 @@ class SmsPopupActivity : ComponentActivity() {
                                     if (savingInProgress) return@TransactionEntryScreen
                                     savingInProgress = true
                                     scope.launch {
-                                        val freshTx = if (txId > 0L) repository.getTransactionById(txId)?.transaction else null
-                                        val targetTx = freshTx ?: effectiveDetails.transaction
+                                        val freshTx = if (state.txId > 0L) repository.getTransactionById(state.txId)?.transaction else null
+                                        val targetTx = freshTx ?: state.effectiveDetails.transaction
                                         if (targetTx.id != 0L) {
                                             repository.deleteTransaction(targetTx)
                                         }
-                                        learningEngine.markIgnored(merchant)
+                                        learningEngine.markIgnored(state.merchant)
                                         closePopupAndReturn()
                                     }
                                 }
                             )
                         } else {
                             MinimalRepeatSmsPopup(
-                                txDetails = effectiveDetails,
-                                merchant = merchant,
-                                accountSuffix = accountSuffix,
-                                isCard = isCardSms,
+                                txDetails = state.effectiveDetails,
+                                merchant = state.merchant,
+                                accountSuffix = state.accountSuffix,
+                                isCard = state.isCardSms,
                                 settings = settings,
                                 isSaving = savingInProgress,
                                 pendingQueueCount = queuedCount,
@@ -457,13 +503,14 @@ class SmsPopupActivity : ComponentActivity() {
                                     if (savingInProgress) return@MinimalRepeatSmsPopup
                                     savingInProgress = true
                                     scope.launch {
-                                        val oldTx = if (txId > 0L && loadedTx == null) {
-                                            repository.getTransactionById(txId)?.transaction ?: effectiveDetails.transaction
+                                        val oldTx = if (state.txId > 0L && loadedTx?.transaction?.id != state.txId) {
+                                            repository.getTransactionById(state.txId)?.transaction ?: state.effectiveDetails.transaction
                                         } else {
-                                            effectiveDetails.transaction
+                                            state.effectiveDetails.transaction
                                         }
+                                        val trimmedNote = updatedNote.trim()
                                         val newTx = oldTx.copy(
-                                            note = updatedNote.trim(),
+                                            note = trimmedNote,
                                             description = updatedDesc.trim(),
                                             isConfirmed = true
                                         )
@@ -472,16 +519,21 @@ class SmsPopupActivity : ComponentActivity() {
                                         } else {
                                             repository.saveTransaction(newTx)
                                         }
+                                        val categoryTypeMap = categories.associate { it.id to it.type }
                                         learningEngine.learnRule(
-                                            merchant = merchant,
+                                            merchant = state.merchant,
                                             categoryId = oldTx.categoryId,
                                             accountId = oldTx.accountId,
-                                            defaultNote = updatedNote.trim(),
+                                            defaultNote = trimmedNote,
                                             subcategoryName = oldTx.subcategoryName,
-                                            lastAmount = oldTx.amount
+                                            lastAmount = oldTx.amount,
+                                            clearNote = trimmedNote.isEmpty() && oldTx.note.isNotBlank(),
+                                            transactionType = oldTx.type,
+                                            categoryTypeById = { id -> categoryTypeMap[id] },
+                                            incrementHit = !state.isKnownRepeat
                                         )
-                                        if (linkSuffix && !accountSuffix.isNullOrBlank()) {
-                                            repository.linkAccountSuffixIfEmpty(oldTx.accountId, accountSuffix)
+                                        if (linkSuffix && !state.accountSuffix.isNullOrBlank()) {
+                                            repository.linkAccountSuffixIfEmpty(oldTx.accountId, state.accountSuffix)
                                         }
                                         closePopupAndReturn()
                                     }
@@ -491,8 +543,8 @@ class SmsPopupActivity : ComponentActivity() {
                                     if (savingInProgress) return@MinimalRepeatSmsPopup
                                     savingInProgress = true
                                     scope.launch {
-                                        val freshTx = if (txId > 0L) repository.getTransactionById(txId)?.transaction else null
-                                        val targetTx = freshTx ?: effectiveDetails.transaction
+                                        val freshTx = if (state.txId > 0L) repository.getTransactionById(state.txId)?.transaction else null
+                                        val targetTx = freshTx ?: state.effectiveDetails.transaction
                                         if (targetTx.id != 0L) {
                                             repository.deleteTransaction(targetTx)
                                         }
@@ -503,12 +555,12 @@ class SmsPopupActivity : ComponentActivity() {
                                     if (savingInProgress) return@MinimalRepeatSmsPopup
                                     savingInProgress = true
                                     scope.launch {
-                                        val freshTx = if (txId > 0L) repository.getTransactionById(txId)?.transaction else null
-                                        val targetTx = freshTx ?: effectiveDetails.transaction
+                                        val freshTx = if (state.txId > 0L) repository.getTransactionById(state.txId)?.transaction else null
+                                        val targetTx = freshTx ?: state.effectiveDetails.transaction
                                         if (targetTx.id != 0L) {
                                             repository.deleteTransaction(targetTx)
                                         }
-                                        learningEngine.markIgnored(merchant)
+                                        learningEngine.markIgnored(state.merchant)
                                         closePopupAndReturn()
                                     }
                                 },
@@ -516,26 +568,25 @@ class SmsPopupActivity : ComponentActivity() {
                                     if (savingInProgress) return@MinimalRepeatSmsPopup
                                     savingInProgress = true
                                     scope.launch {
-                                        val freshDetails = if (txId > 0L) repository.getTransactionById(txId) else null
-                                        val targetTx = freshDetails?.transaction ?: effectiveDetails.transaction
+                                        val freshDetails = if (state.txId > 0L) repository.getTransactionById(state.txId) else null
+                                        val targetTx = freshDetails?.transaction ?: state.effectiveDetails.transaction
                                         if (targetTx.id != 0L) {
                                             repository.deleteTransaction(targetTx)
                                         }
-                                        val acc = freshDetails?.account ?: effectiveDetails.account
+                                        val acc = freshDetails?.account ?: state.effectiveDetails.account
                                         val accMatches = acc != null &&
-                                            acc.accountNumberSuffix?.filter { it.isDigit() } == suffix.filter { it.isDigit() }
+                                            SmsPipelineProcessor.suffixesMatch(acc.accountNumberSuffix, suffix)
                                         if (accMatches && acc != null) {
                                             repository.updateAccount(acc.copy(ignoreAutoSms = true))
                                         } else {
-                                            val label = if (isCardSms) "Card XX$suffix" else "Bank A/c XX$suffix"
-                                            settingsManager.addIgnoredSmsSource(suffix, label = label, isCard = isCardSms)
+                                            val label = if (state.isCardSms) "Card XX$suffix" else "Bank A/c XX$suffix"
+                                            settingsManager.addIgnoredSmsSource(suffix, label = label, isCard = state.isCardSms)
                                         }
                                         closePopupAndReturn()
                                     }
                                 },
                                 onCloseKeepSaved = { if (!savingInProgress) closePopupAndReturn() }
                             )
-                        }
                         }
                     }
 
@@ -564,10 +615,24 @@ class SmsPopupActivity : ComponentActivity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        activeIntentState.value?.let { outState.putParcelable(STATE_ACTIVE_INTENT, it) }
+        if (pendingIntentQueue.isNotEmpty()) {
+            outState.putParcelableArrayList(STATE_PENDING_INTENTS, ArrayList(pendingIntentQueue))
+        }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         val currentTxId = activeIntentState.value?.getLongExtra(EXTRA_TX_ID, -1L) ?: -1L
         val incomingTxId = intent.getLongExtra(EXTRA_TX_ID, -2L)
+        if (incomingTxId > 0L && incomingTxId == currentTxId) {
+            return
+        }
+        if (incomingTxId > 0L && pendingIntentQueue.any { it.getLongExtra(EXTRA_TX_ID, -2L) == incomingTxId }) {
+            return
+        }
         if (currentTxId > 0L && incomingTxId != currentTxId) {
             pendingIntentQueue.addLast(intent)
             queuedCountState.value = pendingIntentQueue.size
@@ -591,6 +656,23 @@ class SmsPopupActivity : ComponentActivity() {
     }
 }
 
+private data class PopupDisplayState(
+    val txId: Long,
+    val isKnownRepeat: Boolean,
+    val fullMode: Boolean,
+    val merchant: String,
+    val amount: Double,
+    val txType: TransactionType,
+    val accountId: Long,
+    val categoryId: Long,
+    val defaultNote: String,
+    val accountSuffix: String?,
+    val isCardSms: Boolean,
+    val timestamp: Long,
+    val effectiveDetails: TransactionWithDetails,
+    val fallbackEntity: TransactionEntity
+)
+
 @Composable
 private fun MinimalRepeatSmsPopup(
     txDetails: TransactionWithDetails,
@@ -612,8 +694,8 @@ private fun MinimalRepeatSmsPopup(
     var noteText by remember(tx.id) { mutableStateOf(tx.note) }
     var editingNote by remember(tx.id) { mutableStateOf(false) }
     var descriptionText by remember(tx.id) { mutableStateOf(tx.description) }
-    var linkSuffix by remember { mutableStateOf(true) }
-    var showIgnoreDialog by remember { mutableStateOf(false) }
+    var linkSuffix by remember(tx.id) { mutableStateOf(true) }
+    var showIgnoreDialog by remember(tx.id) { mutableStateOf(false) }
     val descFocus = remember { FocusRequester() }
 
     LaunchedEffect(tx.id) {

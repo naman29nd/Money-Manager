@@ -846,10 +846,24 @@ private fun SmsRulesSubPage(
         lastPermLaunchKind = null
         smsGranted = hasSmsPermissions(context)
         notifGranted = hasNotificationPermission(context)
-        if (kind == "SMS" && !smsGranted && !canShowSmsRationale() && elapsed < 350L) {
-            openAppDetails("Enable SMS permission in App Info → Permissions")
-        } else if (kind == "NOTIF" && !notifGranted && !canShowNotifRationale() && elapsed < 350L) {
-            openAppDetails("Enable Notifications in App Info → Permissions")
+        if (kind == "SMS") {
+            if (smsGranted) {
+                permPrefs.edit().remove("requested_sms").apply()
+            } else if (!canShowSmsRationale()) {
+                permPrefs.edit().putBoolean("requested_sms", true).apply()
+                if (elapsed < 350L) {
+                    openAppDetails("Enable SMS permission in App Info → Permissions")
+                }
+            }
+        } else if (kind == "NOTIF") {
+            if (notifGranted) {
+                permPrefs.edit().remove("requested_notif").apply()
+            } else if (!canShowNotifRationale()) {
+                permPrefs.edit().putBoolean("requested_notif", true).apply()
+                if (elapsed < 350L) {
+                    openAppDetails("Enable Notifications in App Info → Permissions")
+                }
+            }
         }
     }
 
@@ -894,7 +908,6 @@ private fun SmsRulesSubPage(
                             if (requestedBefore && !canShowSmsRationale()) {
                                 openAppDetails("Enable SMS permission in App Info → Permissions")
                             } else {
-                                permPrefs.edit().putBoolean("requested_sms", true).apply()
                                 lastPermLaunchKind = "SMS"
                                 lastPermLaunchMs = SystemClock.elapsedRealtime()
                                 permLauncher.launch(arrayOf(Manifest.permission.RECEIVE_SMS, Manifest.permission.READ_SMS))
@@ -912,7 +925,6 @@ private fun SmsRulesSubPage(
                             if (requestedBefore && !canShowNotifRationale()) {
                                 openAppDetails("Enable Notifications in App Info → Permissions")
                             } else {
-                                permPrefs.edit().putBoolean("requested_notif", true).apply()
                                 lastPermLaunchKind = "NOTIF"
                                 lastPermLaunchMs = SystemClock.elapsedRealtime()
                                 permLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
@@ -1619,7 +1631,11 @@ private fun AppUpdateSubPage(onBack: () -> Unit) {
                             if (readyFile != null && readyFile.exists()) {
                                 Button(
                                     onClick = {
-                                        val started = AppUpdater.installApk(context, readyFile)
+                                        val started = runCatching { AppUpdater.installApk(context, readyFile) }
+                                            .onFailure {
+                                                Toast.makeText(context, "Unable to launch installer.", Toast.LENGTH_SHORT).show()
+                                            }
+                                            .getOrDefault(true)
                                         if (!started) {
                                             Toast.makeText(
                                                 context,
@@ -1655,7 +1671,11 @@ private fun AppUpdateSubPage(onBack: () -> Unit) {
                                             isDownloading = false
                                             dl.onSuccess { file ->
                                                 downloadedFile = file
-                                                val started = AppUpdater.installApk(context, file)
+                                                val started = runCatching { AppUpdater.installApk(context, file) }
+                                                    .onFailure {
+                                                        Toast.makeText(context, "Unable to launch installer.", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                    .getOrDefault(true)
                                                 if (!started) {
                                                     Toast.makeText(
                                                         context,

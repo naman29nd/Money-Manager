@@ -2,6 +2,7 @@ package com.autoflow.moneymanager.ui.screens.entry
 
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
+import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -285,9 +286,17 @@ fun TransactionEntryScreen(
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
     val imagePickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
+        contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
-        if (uri != null) photoUri = uri.toString()
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            photoUri = uri.toString()
+        }
     }
 
     val typeAccent = when (txType) {
@@ -650,6 +659,7 @@ fun TransactionEntryScreen(
                                     txType = typeOption
                                     if (typeOption != TransactionType.EXPENSE) {
                                         splitEnabled = false
+                                        installmentMonths = 1
                                     }
                                     if (typeOption != TransactionType.TRANSFER) {
                                         val validCats = categories.filter { it.type == typeOption && it.parentId == null }
@@ -694,6 +704,7 @@ fun TransactionEntryScreen(
                                 { _, y, m, d ->
                                     val updated = Calendar.getInstance().apply {
                                         timeInMillis = timestampMs
+                                        set(Calendar.DAY_OF_MONTH, 1)
                                         set(Calendar.YEAR, y)
                                         set(Calendar.MONTH, m)
                                         set(Calendar.DAY_OF_MONTH, d)
@@ -1091,7 +1102,7 @@ fun TransactionEntryScreen(
                                     }
                             )
                         }
-                        IconButton(onClick = { imagePickerLauncher.launch("image/*") }, modifier = Modifier.size(34.dp)) {
+                        IconButton(onClick = { imagePickerLauncher.launch(arrayOf("image/*")) }, modifier = Modifier.size(34.dp)) {
                             Icon(
                                 imageVector = Icons.Outlined.PhotoCamera,
                                 contentDescription = "Attach Photo",
@@ -1579,36 +1590,55 @@ private fun DockedAmountKeypad(
                     listOf("7", "8", "9", "-"),
                     listOf("4", "5", "6", "+"),
                     listOf("1", "2", "3", "="),
-                    listOf(".", "0", "(", ")", "DONE")
+                    listOf(".", "0", "PARENS", "DONE")
                 )
                 Column(modifier = Modifier.fillMaxWidth()) {
                     calcRows.forEach { rowKeys ->
                         Row(modifier = Modifier.fillMaxWidth().height(46.dp)) {
                             rowKeys.forEach { key ->
-                                val isDone = key == "DONE"
-                                val isOp = key in listOf("÷", "×", "-", "+", "=", "CLEAR")
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight()
-                                        .pressBounce(0.94f)
-                                        .background(if (isDone) accentColor else if (isOp) colors.canvasBg else colors.surfaceBg)
-                                        .border(0.3.dp, colors.borderSub)
-                                        .clickable {
-                                            val mapped = when (key) {
-                                                "÷" -> "/"
-                                                "×" -> "*"
-                                                else -> key
+                                if (key == "PARENS") {
+                                    Row(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                                        listOf("(", ")").forEach { paren ->
+                                            Box(
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .fillMaxHeight()
+                                                    .pressBounce(0.94f)
+                                                    .background(colors.surfaceBg)
+                                                    .border(0.3.dp, colors.borderSub)
+                                                    .clickable { onKeyPress(paren) },
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(paren, color = colors.textPrimary, fontSize = 18.sp)
                                             }
-                                            onKeyPress(mapped)
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    when (key) {
-                                        "BACK" -> Icon(Icons.AutoMirrored.Outlined.Backspace, contentDescription = "Backspace", tint = colors.textPrimary, modifier = Modifier.size(18.dp))
-                                        "CLEAR" -> Text("AC", color = colors.expenseColor, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                                        "DONE" -> Text("Done", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                                        else -> Text(key, color = colors.textPrimary, fontSize = 18.sp)
+                                        }
+                                    }
+                                } else {
+                                    val isDone = key == "DONE"
+                                    val isOp = key in listOf("÷", "×", "-", "+", "=", "CLEAR")
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .fillMaxHeight()
+                                            .pressBounce(0.94f)
+                                            .background(if (isDone) accentColor else if (isOp) colors.canvasBg else colors.surfaceBg)
+                                            .border(0.3.dp, colors.borderSub)
+                                            .clickable {
+                                                val mapped = when (key) {
+                                                    "÷" -> "/"
+                                                    "×" -> "*"
+                                                    else -> key
+                                                }
+                                                onKeyPress(mapped)
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        when (key) {
+                                            "BACK" -> Icon(Icons.AutoMirrored.Outlined.Backspace, contentDescription = "Backspace", tint = colors.textPrimary, modifier = Modifier.size(18.dp))
+                                            "CLEAR" -> Text("AC", color = colors.expenseColor, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                            "DONE" -> Text("Done", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                                            else -> Text(key, color = colors.textPrimary, fontSize = 18.sp)
+                                        }
                                     }
                                 }
                             }

@@ -223,6 +223,7 @@ fun CalendarDayDetailDialog(
 ) {
     val colors = LocalMoneyColors.current
     val cal = Calendar.getInstance().apply {
+        set(Calendar.DAY_OF_MONTH, 1)
         set(Calendar.YEAR, cell.year)
         set(Calendar.MONTH, cell.monthIndex)
         set(Calendar.DAY_OF_MONTH, cell.dayOfMonth)

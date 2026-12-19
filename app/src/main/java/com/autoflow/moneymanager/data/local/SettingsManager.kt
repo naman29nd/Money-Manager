@@ -7,7 +7,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
+import java.security.MessageDigest
 import java.util.Calendar
+import java.util.Locale
 
 data class IgnoredSmsSource(
     val suffix: String,
@@ -68,6 +70,7 @@ val SUPPORTED_CURRENCIES = listOf(
 
 class SettingsManager(context: Context) {
     private val appContext = context.applicationContext
+    private val updateLock = Any()
     private val prefs: SharedPreferences =
         appContext.getSharedPreferences("money_manager_settings", Context.MODE_PRIVATE)
 
@@ -75,6 +78,13 @@ class SettingsManager(context: Context) {
     val settings: StateFlow<AppSettings> = _settings.asStateFlow()
 
     private fun loadSettings(): AppSettings {
+        val rawPin = prefs.getString("passcode_pin", null)
+        val storedPin = normalizeStoredPin(rawPin)
+        if (rawPin != null && rawPin != storedPin) {
+            prefs.edit().apply {
+                if (storedPin == null) remove("passcode_pin") else putString("passcode_pin", storedPin)
+            }.apply()
+        }
         return AppSettings(
             currencySymbol = prefs.getString("currency_symbol", "₹") ?: "₹",
             currencyIso = prefs.getString("currency_iso", "INR") ?: "INR",
@@ -87,7 +97,7 @@ class SettingsManager(context: Context) {
             darkMode = prefs.getBoolean("dark_mode", false),
             subcategoriesEnabled = prefs.getBoolean("subcategories_enabled", true),
             invertColors = prefs.getBoolean("invert_colors", false),
-            passcodePin = prefs.getString("passcode_pin", null),
+            passcodePin = storedPin,
             carryOverEnabled = prefs.getBoolean("carry_over_enabled", false),
             transferAsExpense = prefs.getBoolean("transfer_as_expense", false),
             autoSmsAlertsEnabled = prefs.getBoolean("auto_sms_alerts_enabled", true),
@@ -98,32 +108,60 @@ class SettingsManager(context: Context) {
     }
 
     fun update(transform: (AppSettings) -> AppSettings) {
-        val next = transform(_settings.value)
-        prefs.edit()
-            .putString("currency_symbol", next.currencySymbol)
-            .putString("currency_iso", next.currencyIso)
-            .putBoolean("currency_left", next.currencyPositionLeft)
-            .putInt("decimal_places", next.decimalPlaces)
-            .putInt("month_start_day", next.monthStartDay)
-            .putInt("week_start_day", next.weekStartDay)
-            .putInt("default_trans_tab", next.defaultTransTab)
-            .putString("theme_color", next.themeColor)
-            .putBoolean("dark_mode", next.darkMode)
-            .putBoolean("subcategories_enabled", next.subcategoriesEnabled)
-            .putBoolean("invert_colors", next.invertColors)
-            .apply {
-                if (next.passcodePin == null) remove("passcode_pin")
-                else putString("passcode_pin", next.passcodePin)
+        synchronized(updateLock) {
+            val transformed = transform(_settings.value)
+            val normalizedPin = normalizeStoredPin(transformed.passcodePin)
+            val next = if (normalizedPin != transformed.passcodePin) {
+                transformed.copy(passcodePin = normalizedPin)
+            } else {
+                transformed
             }
-            .putBoolean("carry_over_enabled", next.carryOverEnabled)
-            .putBoolean("transfer_as_expense", next.transferAsExpense)
-            .putBoolean("auto_sms_alerts_enabled", next.autoSmsAlertsEnabled)
-            .putBoolean("show_time_in_list", next.showTimeInList)
-            .putBoolean("has_accepted_terms", next.hasAcceptedTerms)
-            .putString("ignored_sms_sources", encodeIgnoredSources(next.ignoredSmsSources))
-            .apply()
-        _settings.value = next
+            prefs.edit()
+                .putString("currency_symbol", next.currencySymbol)
+                .putString("currency_iso", next.currencyIso)
+                .putBoolean("currency_left", next.currencyPositionLeft)
+                .putInt("decimal_places", next.decimalPlaces)
+                .putInt("month_start_day", next.monthStartDay)
+                .putInt("week_start_day", next.weekStartDay)
+                .putInt("default_trans_tab", next.defaultTransTab)
+                .putString("theme_color", next.themeColor)
+                .putBoolean("dark_mode", next.darkMode)
+                .putBoolean("subcategories_enabled", next.subcategoriesEnabled)
+                .putBoolean("invert_colors", next.invertColors)
+                .apply {
+                    if (next.passcodePin == null) remove("passcode_pin")
+                    else putString("passcode_pin", next.passcodePin)
+                }
+                .putBoolean("carry_over_enabled", next.carryOverEnabled)
+                .putBoolean("transfer_as_expense", next.transferAsExpense)
+                .putBoolean("auto_sms_alerts_enabled", next.autoSmsAlertsEnabled)
+                .putBoolean("show_time_in_list", next.showTimeInList)
+                .putBoolean("has_accepted_terms", next.hasAcceptedTerms)
+                .putString("ignored_sms_sources", encodeIgnoredSources(next.ignoredSmsSources))
+                .apply()
+            _settings.value = next
+        }
         com.autoflow.moneymanager.ui.widget.MoneyWidgetUpdater.refreshAll(appContext)
+    }
+
+    fun verifyPasscodePin(pin: String): Boolean {
+        val saved = _settings.value.passcodePin
+        if (saved.isNullOrEmpty()) return true
+        return if (saved.startsWith(PIN_HASH_PREFIX)) {
+            val candidate = hashPin(pin)
+            MessageDigest.isEqual(
+                saved.toByteArray(Charsets.UTF_8),
+                candidate.toByteArray(Charsets.UTF_8)
+            )
+        } else {
+            val matches = saved == pin
+            if (matches) {
+                update { cur ->
+                    if (cur.passcodePin == saved) cur.copy(passcodePin = hashPin(pin)) else cur
+                }
+            }
+            matches
+        }
     }
 
     fun addIgnoredSmsSource(suffix: String, label: String = "", isCard: Boolean = false) {
@@ -196,7 +234,29 @@ class SettingsManager(context: Context) {
     }
 
     fun resetToDefaults() {
-        prefs.edit().clear().apply()
-        _settings.value = loadSettings()
+        synchronized(updateLock) {
+            prefs.edit().clear().apply()
+            _settings.value = loadSettings()
+        }
+    }
+
+    companion object {
+        private const val PIN_HASH_PREFIX = "sha256:"
+
+        fun hashPin(pin: String): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+                .digest(pin.toByteArray(Charsets.UTF_8))
+            val hex = buildString(digest.size * 2) {
+                for (b in digest) {
+                    append(String.format(Locale.US, "%02x", b))
+                }
+            }
+            return "$PIN_HASH_PREFIX$hex"
+        }
+
+        private fun normalizeStoredPin(raw: String?): String? {
+            if (raw.isNullOrEmpty()) return null
+            return if (raw.startsWith(PIN_HASH_PREFIX)) raw else hashPin(raw)
+        }
     }
 }

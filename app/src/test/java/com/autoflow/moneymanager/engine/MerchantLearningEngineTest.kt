@@ -109,6 +109,58 @@ class MerchantLearningEngineTest {
         assertNull("Short 'ram' must not match 'shriram finance'", engine.findMatchingRule("Ram"))
         assertNull("Short 'tea' must not match 'steamboat cafe'", engine.findMatchingRule("Tea"))
     }
+
+    @Test
+    fun testWordBoundaryNormalizationAndClearAndTypeGuard() = runBlocking {
+        val fakeDao = FakeMerchantRuleDao()
+        val engine = MerchantLearningEngine(fakeDao)
+
+        assertEquals("lendingkart", engine.normalizeMerchant("Lendingkart"))
+        assertEquals("trending cafe", engine.normalizeMerchant("Trending Cafe"))
+        assertEquals("cafe refresh", engine.normalizeMerchant("Cafe Refresh"))
+        assertEquals("cafe refill", engine.normalizeMerchant("Cafe Refill"))
+        assertEquals("razorpay", engine.normalizeMerchant("Razorpay"))
+
+        engine.learnRule(
+            merchant = "Amazon",
+            categoryId = 10L,
+            accountId = 1L,
+            defaultNote = "Books",
+            subcategoryName = "Shopping"
+        )
+        // Refund (INCOME) must not overwrite existing EXPENSE rule (cat 10L -> EXPENSE)
+        val afterRefund = engine.learnRule(
+            merchant = "Amazon",
+            categoryId = 99L,
+            accountId = 1L,
+            transactionType = com.autoflow.moneymanager.data.local.entity.TransactionType.INCOME,
+            categoryTypeById = { id ->
+                if (id == 10L) com.autoflow.moneymanager.data.local.entity.TransactionType.EXPENSE
+                else com.autoflow.moneymanager.data.local.entity.TransactionType.INCOME
+            }
+        )
+        assertEquals(10L, afterRefund.categoryId)
+
+        // findMatchingRule with recordHit = false must not increment hitCount
+        val hitsBefore = fakeDao.getRuleByPattern("amazon")!!.hitCount
+        assertNotNull(engine.findMatchingRule("Amazon", recordHit = false))
+        assertEquals(hitsBefore, fakeDao.getRuleByPattern("amazon")!!.hitCount)
+
+        // Explicit clearNote & clearSubcategory must clear learned defaults
+        val cleared = engine.learnRule(
+            merchant = "Amazon",
+            categoryId = 10L,
+            accountId = 1L,
+            defaultNote = "",
+            subcategoryName = null,
+            clearNote = true,
+            clearSubcategory = true,
+            incrementHit = false
+        )
+        assertEquals("", cleared.defaultNote)
+        assertNull(cleared.subcategoryName)
+        assertEquals(hitsBefore, cleared.hitCount)
+    }
 }
 
 class FakeMerchantRuleDao : MerchantRuleDao {

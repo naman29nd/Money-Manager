@@ -12,6 +12,8 @@ import com.autoflow.moneymanager.MoneyManagerApp
 import com.autoflow.moneymanager.R
 import com.autoflow.moneymanager.data.local.MoneyManagerDatabase
 import com.autoflow.moneymanager.data.local.SettingsManager
+import com.autoflow.moneymanager.data.local.entity.AccountType
+import com.autoflow.moneymanager.data.local.entity.TransactionEntity
 import com.autoflow.moneymanager.data.local.entity.TransactionType
 import com.autoflow.moneymanager.data.repository.MoneyRepository
 import kotlinx.coroutines.CoroutineScope
@@ -59,8 +61,24 @@ class RecentFeedWidgetProvider : AppWidgetProvider() {
             val repo = app?.repository ?: MoneyRepository(MoneyManagerDatabase.getDatabase(context))
 
             val (dayStart, dayEnd) = WidgetDateHelper.dayWindow()
-            val todayCashSpend = repo.getConfirmedCashTotalByTypeBetween(TransactionType.EXPENSE, dayStart, dayEnd)
-            val todayTotalSpend = repo.getConfirmedTotalByTypeBetween(TransactionType.EXPENSE, dayStart, dayEnd)
+            val allConfirmedToday = MoneyManagerDatabase.getDatabase(context)
+                .transactionDao()
+                .getAllTransactionsRaw()
+                .filter { it.isConfirmed && it.timestamp in dayStart..dayEnd }
+            val cashAccountIds = repo.getAllAccountsList()
+                .filter { it.type == AccountType.CASH }
+                .mapTo(mutableSetOf()) { it.id }
+
+            fun expenseContribution(tx: TransactionEntity): Double = when (tx.type) {
+                TransactionType.EXPENSE -> tx.amount
+                TransactionType.TRANSFER -> if (settings.transferAsExpense) tx.amount + tx.feeAmount else tx.feeAmount
+                TransactionType.INCOME -> 0.0
+            }
+
+            val todayCashSpend = allConfirmedToday
+                .filter { it.accountId in cashAccountIds }
+                .sumOf(::expenseContribution)
+            val todayTotalSpend = allConfirmedToday.sumOf(::expenseContribution)
 
             for (appWidgetId in appWidgetIds) {
                 val config = WidgetConfigPrefs.load(context, appWidgetId)

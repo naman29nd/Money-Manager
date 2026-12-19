@@ -25,6 +25,11 @@ object SmsParser {
         Pattern.CASE_INSENSITIVE
     )
 
+    private val NON_COMPLETED_TX_PATTERN = Pattern.compile(
+        "\\b(?:failed|declined|unsuccessful|rejected|due\\s+on|bill\\b[^.]{0,60}\\bis\\s+due|scheduled|will\\s+be\\s+(?:auto[-\\s]?)?(?:debited|deducted|refunded)|ignore\\s+if\\s+already\\s+paid)\\b",
+        Pattern.CASE_INSENSITIVE
+    )
+
     private val COMPLETED_TX_WITH_CURRENCY_PATTERN = Pattern.compile(
         "\\b(debited|credited|spent|paid|withdrawn|sent|received|refunded)\\b.*(?:Rs\\.?|INR|₹)\\s*[0-9,]+|(?:Rs\\.?|INR|₹)\\s*[0-9,]+.*\\b(debited|credited|spent|paid|withdrawn|sent|received|refunded)\\b",
         Pattern.CASE_INSENSITIVE
@@ -78,7 +83,7 @@ object SmsParser {
     // Account / Card Suffix pattern: XX1234, XXXXX12345, **5678, ending 9876, a/c 43210
     private val ACCOUNT_SUFFIX_PATTERNS = listOf(
         Pattern.compile(
-            "(?:a\\/c|acct|account|card)\\s*(?:no\\.?)?\\s*(?:ending\\s*(?:in|with)?)?\\s*(?:[xX*]*\\s*)+([0-9]{3,5})\\b",
+            "(?:a\\/c|acct|account|card)\\s*(?:no\\.?)?\\s*(?:ending\\s*(?:in|with)?)?[xX*\\s]{0,16}?([0-9]{3,5})\\b",
             Pattern.CASE_INSENSITIVE
         ),
         Pattern.compile(
@@ -202,12 +207,17 @@ object SmsParser {
         ) {
             return true
         }
+        if (NON_COMPLETED_TX_PATTERN.matcher(withoutSafetyFooter).find()) {
+            return true
+        }
         return !FINANCIAL_INDICATOR_PATTERN.matcher(withoutSafetyFooter).find()
     }
 
     private fun determineTransactionType(text: String): TransactionType? {
         val lower = text.lowercase()
-        val refundCheckText = lower.replace(Regex("\\bnon[-\\s]?refundable\\b"), "")
+        val refundCheckText = lower
+            .replace(Regex("\\bnon[-\\s]?refundable\\b"), "")
+            .replace(Regex("\\bno\\s+refund(?:s)?(?:\\s+allowed)?\\b"), "")
         val hasRefund = Regex("\\brefund(?:ed|s)?\\b").containsMatchIn(refundCheckText)
         // Distinguish payee-credited suffix ("; SHARMA KIRANA credited", "merchant a/c has been credited") from user-account credits.
         val userAccountCredited = Regex(
@@ -222,8 +232,9 @@ object SmsParser {
 
         return when {
             hasRefund -> TransactionType.INCOME
+            userAccountCredited -> TransactionType.INCOME
             hasExpenseVerb -> TransactionType.EXPENSE
-            userAccountCredited || hasIncomeVerb -> TransactionType.INCOME
+            hasIncomeVerb -> TransactionType.INCOME
             else -> null
         }
     }
@@ -328,9 +339,12 @@ object SmsParser {
             clean = clean.substringBefore("@")
         }
 
-        // Remove trailing noise: "ref no", "pvt ltd", "ltd", "ending", "upi ref"
+        // Remove trailing noise: "ref no", "pvt ltd", "ltd", "inc", "llp", "ending", "upi ref"
         clean = clean.replace(
-            Regex("(pvt\\s*ltd|ltd\\.?|limited|ref\\s*no.*|upi\\s*ref.*|ending.*)$", RegexOption.IGNORE_CASE),
+            Regex(
+                "\\b(?:pvt\\s*ltd|ltd|limited|inc|llp)\\b\\.?$|\\b(?:ref\\s*no|upi\\s*ref|ref|ending)\\b.*$",
+                RegexOption.IGNORE_CASE
+            ),
             ""
         )
 
@@ -339,8 +353,9 @@ object SmsParser {
             .replace(Regex("^[.,;:\\-\\s]+|[.,;:\\-\\s]+$"), "")
             .trim()
 
-        // If it equals or matches the bank name or "Unknown Merchant", try cleaner fallback
-        if (clean.isBlank() || (bankName != null && clean.equals(bankName, ignoreCase = true))) {
+        // If it equals or matches the bank name (excluding wallet merchants Paytm/PhonePe), use fallback
+        val isWalletMerchant = clean.equals("PAYTM", ignoreCase = true) || clean.equals("PHONEPE", ignoreCase = true)
+        if (clean.isBlank() || (bankName != null && !isWalletMerchant && clean.equals(bankName, ignoreCase = true))) {
             return "Bank Transaction"
         }
 

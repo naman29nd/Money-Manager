@@ -246,4 +246,47 @@ class SmsParserTest {
         assertEquals(499.0, parsed!!.amount, 0.001)
         assertEquals(TransactionType.EXPENSE, parsed.type)
     }
+
+    @Test
+    fun testNoRefundAllowedAndUserAccountCreditedPriority() {
+        val noRefund = SmsParser.parse(
+            "Rs. 1,299.00 debited from A/c XX1234 at BookMyShow. No refund allowed.",
+            "HDFCBK"
+        )
+        assertNotNull(noRefund)
+        assertEquals(TransactionType.EXPENSE, noRefund!!.type)
+
+        val creditedSentBy = SmsParser.parse(
+            "Rs. 5,000.00 credited to your A/c XX1234. Sent by Rahul Sharma via UPI.",
+            "HDFCBK"
+        )
+        assertNotNull(creditedSentBy)
+        assertEquals(TransactionType.INCOME, creditedSentBy!!.type)
+    }
+
+    @Test
+    fun testFailedAndBillDueSmsRejected() {
+        assertNull(SmsParser.parse("Your credit card bill of Rs. 12,340.00 is due on 25-Oct. Ignore if already paid.", "HDFCBK"))
+        assertNull(SmsParser.parse("Payment of Rs. 500.00 to Zomato FAILED. Amount will be refunded in 3 days.", "HDFCBK"))
+    }
+
+    @Test
+    fun testAccountSuffixRegexDoesNotHangOnBacktrackingInput() {
+        val sms = "Rs. 100.00 debited from a/c " + "x ".repeat(50) + "ref 99"
+        val start = System.nanoTime()
+        SmsParser.parse(sms, "HDFCBK")
+        val elapsedMs = (System.nanoTime() - start) / 1_000_000L
+        assertEquals("Parser must stay linear without ReDoS", true, elapsedMs < 500L)
+    }
+
+    @Test
+    fun testPaytmAndWordBoundaryMerchantPreservation() {
+        val paytm = SmsParser.parse("Rs. 250.00 debited from A/c XX1234 to Paytm on 18-Dec-26.", "HDFCBK")
+        assertNotNull(paytm)
+        assertEquals("Paytm", paytm!!.merchant)
+
+        val razorpay = SmsParser.parse("Rs. 900.00 debited from A/c XX1234 at Razorpay on 18-Dec-26.", "HDFCBK")
+        assertNotNull(razorpay)
+        assertEquals(true, razorpay!!.merchant.contains("Razorpay", ignoreCase = true))
+    }
 }

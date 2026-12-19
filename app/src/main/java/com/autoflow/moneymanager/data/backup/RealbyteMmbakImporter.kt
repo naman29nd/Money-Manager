@@ -475,14 +475,19 @@ object RealbyteMmbakImporter {
                     }
                     "3" -> {
                         // Transfer OUT row paired with DO_TYPE=4; import only once
-                        // Skip rows whose destination account is missing/unmapped to avoid crediting an unrelated account
-                        val toAccId = rt.toAssetUid?.let { accountIdByUid[it] } ?: return@forEach
+                        // Skip rows whose source or destination account is missing/unmapped to avoid touching an unrelated account
+                        val fromAccId = accountIdByUid[rt.assetUid]
+                            ?: accountIdByName[rt.fallbackAssetName.lowercase()]
+                            ?: return@forEach
+                        val toAccId = rt.toAssetUid?.let {
+                            accountIdByUid[it] ?: accountIdByName[it.lowercase()]
+                        } ?: return@forEach
                         val tagStr = tagsByTxUid[rt.uid]?.joinToString(", ") ?: ""
                         batchTxs.add(
                             TransactionEntity(
                                 type = TransactionType.TRANSFER,
                                 amount = rt.amount,
-                                accountId = accId,
+                                accountId = fromAccId,
                                 toAccountId = toAccId,
                                 categoryId = fallbackExpenseCatId.id,
                                 payee = rt.note,
@@ -494,7 +499,7 @@ object RealbyteMmbakImporter {
                                 isConfirmed = true
                             )
                         )
-                        computedBalanceByAccId[accId] = (computedBalanceByAccId[accId] ?: 0.0) - rt.amount
+                        computedBalanceByAccId[fromAccId] = (computedBalanceByAccId[fromAccId] ?: 0.0) - rt.amount
                         computedBalanceByAccId[toAccId] = (computedBalanceByAccId[toAccId] ?: 0.0) + rt.amount
                     }
                     "4" -> {

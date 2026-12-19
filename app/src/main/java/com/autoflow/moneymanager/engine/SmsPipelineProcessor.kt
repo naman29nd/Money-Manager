@@ -93,7 +93,7 @@ object SmsPipelineProcessor {
                 return@withLock null
             }
 
-            val matchedRule = learningEngine.findMatchingRule(parsed.merchant)
+            val matchedRule = learningEngine.findMatchingRule(parsed.merchant, recordHit = false)
 
             if (matchedRule?.isIgnored == true) {
                 return@withLock null
@@ -114,7 +114,10 @@ object SmsPipelineProcessor {
                 val preferredAccount = if (resolution.matchedExplicitly) {
                     resolution.account
                 } else {
-                    matchedRule.defaultAccountId?.let { repo.getAccountById(it) } ?: resolution.account
+                    matchedRule.defaultAccountId
+                        ?.let { repo.getAccountById(it) }
+                        ?.takeIf { !it.isHidden && !it.ignoreAutoSms }
+                        ?: resolution.account
                 }
 
                 val autoNote = if (typeMatchedCategory != null) {
@@ -263,7 +266,8 @@ object SmsPipelineProcessor {
                 allAccounts
                     .sortedBy { it.ignoreAutoSms }
                     .firstOrNull {
-                        it.type == AccountType.CARD &&
+                        !it.isHidden &&
+                            it.type == AccountType.CARD &&
                             it.name.contains(bankWord, ignoreCase = true) &&
                             matchesWithoutConflictingSuffix(it)
                     }

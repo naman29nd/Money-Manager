@@ -50,7 +50,7 @@ class MerchantLearningEngine(
      * @param merchant The raw or sanitized merchant name (e.g. "Natural Ice Cream", "swiggy", "baskin_robbins@okhdfcbank").
      * @return [MerchantRuleEntity] if a match exists in the database, null otherwise.
      */
-    suspend fun findMatchingRule(merchant: String): MerchantRuleEntity? = withContext(Dispatchers.IO) {
+    suspend fun findMatchingRule(merchant: String, recordHit: Boolean = true): MerchantRuleEntity? = withContext(Dispatchers.IO) {
         val normalized = normalizeMerchant(merchant)
         if (normalized.isBlank()) return@withContext null
 
@@ -82,7 +82,7 @@ class MerchantLearningEngine(
         }
 
         // Increment hit count if matched
-        if (match != null) {
+        if (match != null && recordHit) {
             if (repository != null) {
                 repository.recordMerchantRuleHit(match.id)
             } else {
@@ -108,23 +108,46 @@ class MerchantLearningEngine(
         accountId: Long? = null,
         defaultNote: String = "",
         subcategoryName: String? = null,
-        lastAmount: Double? = null
+        lastAmount: Double? = null,
+        clearNote: Boolean = false,
+        clearSubcategory: Boolean = false,
+        transactionType: TransactionType? = null,
+        categoryTypeById: ((Long) -> TransactionType?)? = null,
+        incrementHit: Boolean = true
     ): MerchantRuleEntity = withContext(Dispatchers.IO) {
         val pattern = normalizeMerchant(merchant)
         val existing = repository?.getRuleByPattern(pattern) ?: ruleDao?.getRuleByPattern(pattern)
 
         if (existing != null) {
+            if (transactionType != null && categoryTypeById != null) {
+                val existingType = categoryTypeById(existing.categoryId)
+                if (existingType != null && existingType != transactionType) {
+                    return@withContext existing
+                }
+            }
+            val resolvedNote = if (clearNote) {
+                defaultNote
+            } else {
+                defaultNote.ifBlank { existing.defaultNote }
+            }
+            val resolvedSubcategory = if (clearSubcategory) {
+                subcategoryName
+            } else {
+                subcategoryName ?: existing.subcategoryName
+            }
             val updated = existing.copy(
                 categoryId = categoryId,
                 defaultAccountId = accountId ?: existing.defaultAccountId,
-                hitCount = existing.hitCount + 1,
+                hitCount = if (incrementHit) existing.hitCount + 1 else existing.hitCount,
                 lastLearnedTimestamp = System.currentTimeMillis(),
                 isIgnored = false,
-                defaultNote = defaultNote.ifBlank { existing.defaultNote },
-                subcategoryName = subcategoryName ?: existing.subcategoryName,
+                defaultNote = resolvedNote,
+                subcategoryName = resolvedSubcategory,
                 lastAmount = lastAmount ?: existing.lastAmount
             )
-            if (repository != null) {
+            if ((clearNote || clearSubcategory || !incrementHit) && ruleDao != null) {
+                ruleDao.update(updated)
+            } else if (repository != null) {
                 repository.learnOrUpdateMerchantRule(
                     merchantPattern = pattern,
                     categoryId = categoryId,
@@ -236,7 +259,10 @@ class MerchantLearningEngine(
 
         // Remove trailing noise
         clean = clean.replace(
-            Regex("(pvt\\s*ltd|ltd\\.?|limited|india|store|online|pay|ref.*|ending.*|via\\s*upi.*)$", RegexOption.IGNORE_CASE),
+            Regex(
+                "\\b(?:pvt\\s*ltd|ltd|limited|inc|llp|india|store|online|pay)\\b\\.?$|\\b(?:ref\\s*no|upi\\s*ref|ref|ending|via\\s*upi)\\b.*$",
+                RegexOption.IGNORE_CASE
+            ),
             ""
         )
 
@@ -272,11 +298,13 @@ class MerchantLearningEngine(
         fun getInstance(context: Context): MerchantLearningEngine {
             return INSTANCE ?: synchronized(this) {
                 val app = context.applicationContext as? MoneyManagerApp
-                val repo = app?.repository ?: run {
-                    val db = MoneyManagerDatabase.getDatabase(context.applicationContext)
-                    MoneyRepository(db)
-                }
-                val engine = MerchantLearningEngine(repo)
+                val db = MoneyManagerDatabase.getDatabase(context.applicationContext)
+                val repo = app?.repository ?: MoneyRepository(db)
+                val engine = MerchantLearningEngine(
+                    repository = repo,
+                    ruleDao = db.merchantRuleDao(),
+                    categoryDao = db.categoryDao()
+                )
                 INSTANCE = engine
                 engine
             }

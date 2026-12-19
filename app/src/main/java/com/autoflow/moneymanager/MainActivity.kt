@@ -406,10 +406,10 @@ fun MoneyManagerRoot(
     fun triggerExcelExport() {
         scope.launch {
             viewModel.exportExcelCsv().onSuccess { uri ->
-                val msg = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                val msg = if (viewModel.lastExportSavedToDownloads) {
                     "Exported CSV to Downloads!"
                 } else {
-                    "CSV ready to share!"
+                    "Exported CSV (ready to share)"
                 }
                 Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                 val share = viewModel.buildShareIntent(uri, "text/csv", "Money Manager Export")
@@ -423,10 +423,10 @@ fun MoneyManagerRoot(
     fun triggerJsonBackup() {
         scope.launch {
             viewModel.exportBackupJson().onSuccess { uri ->
-                val msg = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                val msg = if (viewModel.lastExportSavedToDownloads) {
                     "Backup saved to Downloads!"
                 } else {
-                    "Backup ready to share!"
+                    "Backup created (ready to share)"
                 }
                 Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                 val share = viewModel.buildShareIntent(uri, "application/json", "Money Manager Backup")
@@ -746,7 +746,12 @@ fun MoneyManagerRoot(
             initialYear = selectedMonthCal.get(Calendar.YEAR),
             initialMonth = selectedMonthCal.get(Calendar.MONTH),
             onDismiss = { showMonthPicker = false },
-            onSelect = { y, m -> viewModel.jumpToMonthYear(y, m) }
+            onSelect = { y, m ->
+                if (selectedBottomTab == BottomNavTab.STATS && statsPeriodMode == StatsPeriodMode.WEEKLY) {
+                    viewModel.setStatsPeriodMode(StatsPeriodMode.MONTHLY)
+                }
+                viewModel.jumpToMonthYear(y, m)
+            }
         )
     }
 
@@ -881,7 +886,7 @@ fun MoneyManagerRoot(
         BackHandler(enabled = isEntryOpen) {
             viewModel.closeEntryScreen()
         }
-        key(snapEditingTx?.transaction?.id, snapInitType, snapInitTs) {
+        key(snapEditingTx?.transaction?.id, snapInitType, snapInitTs, snapInitAccId, snapInitToAccId) {
             val isPendingSms = snapEditingTx?.transaction?.let { !it.isConfirmed && it.isAutoDetected } == true
             val pendingParsed = remember(snapEditingTx?.transaction?.id, isPendingSms) {
                 val raw = snapEditingTx?.transaction?.smsRaw?.takeIf { isPendingSms && it.isNotBlank() }

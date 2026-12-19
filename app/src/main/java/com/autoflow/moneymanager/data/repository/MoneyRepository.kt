@@ -268,15 +268,15 @@ class MoneyRepository(
         myTx: TransactionEntity,
         othersTx: TransactionEntity
     ) {
-        db.withTransaction {
-            val liveOldTx = oldTx?.id?.takeIf { it != 0L }?.let {
-                transactionDao.getTransactionById(it)?.transaction
-            }
-            val persistedMyTx = if (liveOldTx != null) {
-                if (liveOldTx.isConfirmed) {
-                    applyBalanceImpact(liveOldTx, multiplier = -1.0)
+        val saved = db.withTransaction {
+            val existingId = oldTx?.id?.takeIf { it != 0L }
+            val persistedMyTx = if (existingId != null) {
+                val current = transactionDao.getTransactionById(existingId)?.transaction
+                    ?: return@withTransaction false
+                if (current.isConfirmed) {
+                    applyBalanceImpact(current, multiplier = -1.0)
                 }
-                val updated = myTx.copy(id = liveOldTx.id)
+                val updated = myTx.copy(id = current.id)
                 transactionDao.update(updated)
                 updated
             } else {
@@ -295,41 +295,39 @@ class MoneyRepository(
             }
 
             persistNewTags(persistedMyTx.tags)
+            true
         }
-        onDataChanged()
+        if (saved) {
+            onDataChanged()
+        }
     }
 
     suspend fun updateTransaction(oldTx: TransactionEntity, newTx: TransactionEntity) {
-        db.withTransaction {
-            val liveOldTx = newTx.id.takeIf { it != 0L }?.let {
+        val updated = db.withTransaction {
+            val current = newTx.id.takeIf { it != 0L }?.let {
                 transactionDao.getTransactionById(it)?.transaction
+            } ?: return@withTransaction false
+            if (current.isConfirmed) {
+                applyBalanceImpact(current, multiplier = -1.0)
             }
-            if (liveOldTx != null) {
-                if (liveOldTx.isConfirmed) {
-                    applyBalanceImpact(liveOldTx, multiplier = -1.0)
-                }
-                val shouldSplitInstallments = liveOldTx.installmentMonths <= 1 &&
-                    newTx.type == TransactionType.EXPENSE &&
-                    newTx.installmentMonths > 1
-                if (shouldSplitInstallments) {
-                    transactionDao.deleteById(liveOldTx.id)
-                    insertInstallments(newTx, newTx.installmentMonths)
-                } else {
-                    transactionDao.update(newTx)
-                    if (newTx.isConfirmed) {
-                        applyBalanceImpact(newTx, multiplier = 1.0)
-                    }
-                }
+            val shouldSplitInstallments = current.installmentMonths <= 1 &&
+                newTx.type == TransactionType.EXPENSE &&
+                newTx.installmentMonths > 1
+            if (shouldSplitInstallments) {
+                transactionDao.deleteById(current.id)
+                insertInstallments(newTx, newTx.installmentMonths)
             } else {
-                val inserted = newTx.copy(id = 0L)
-                transactionDao.insert(inserted)
-                if (inserted.isConfirmed) {
-                    applyBalanceImpact(inserted, multiplier = 1.0)
+                transactionDao.update(newTx)
+                if (newTx.isConfirmed) {
+                    applyBalanceImpact(newTx, multiplier = 1.0)
                 }
             }
             persistNewTags(newTx.tags)
+            true
         }
-        onDataChanged()
+        if (updated) {
+            onDataChanged()
+        }
     }
 
     suspend fun toggleBookmark(tx: TransactionEntity) {
@@ -493,13 +491,19 @@ class MoneyRepository(
         db.withTransaction {
             val related = transactionDao.getTransactionsForAccount(account.id)
             for (tx in related) {
-                if (!tx.isConfirmed || tx.type != TransactionType.TRANSFER) continue
+                if (tx.type != TransactionType.TRANSFER) continue
                 if (tx.accountId == account.id && tx.toAccountId != null && tx.toAccountId != account.id) {
-                    // Outgoing transfer will be cascade-deleted; undo its credit on destination account
-                    accountDao.updateBalance(tx.toAccountId, -tx.amount)
+                    // Outgoing transfer will be cascade-deleted; undo destination credit only if confirmed
+                    if (tx.isConfirmed) {
+                        accountDao.updateBalance(tx.toAccountId, -tx.amount)
+                    } else {
+                        transactionDao.delete(tx)
+                    }
                 } else if (tx.toAccountId == account.id && tx.accountId != account.id) {
-                    // Incoming transfer won't cascade-delete; undo debit+fee on source account and remove row
-                    accountDao.updateBalance(tx.accountId, tx.amount + tx.feeAmount)
+                    // Incoming transfer won't cascade-delete; undo source debit+fee only if confirmed, and remove row
+                    if (tx.isConfirmed) {
+                        accountDao.updateBalance(tx.accountId, tx.amount + tx.feeAmount)
+                    }
                     transactionDao.delete(tx)
                 }
             }
