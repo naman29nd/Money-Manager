@@ -668,6 +668,17 @@ fun MoneyManagerRoot(
                         onAddAccount = viewModel::addAccount,
                         onUpdateAccount = viewModel::updateAccount,
                         onDeleteAccount = viewModel::deleteAccount,
+                        onRecalculateBalances = {
+                            scope.launch {
+                                val changed = viewModel.recalculateAccountBalances()
+                                val msg = if (changed > 0) {
+                                    "Synced $changed account balance${if (changed == 1) "" else "s"} with ledger."
+                                } else {
+                                    "All account balances already match your ledger."
+                                }
+                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                            }
+                        },
                         onOpenNewTxForAccount = { accId, type, toId ->
                             viewModel.openNewTransaction(
                                 type = type,

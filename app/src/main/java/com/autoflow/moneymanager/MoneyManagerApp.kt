@@ -37,6 +37,13 @@ class MoneyManagerApp : Application() {
         NotificationEngine.createNotificationChannel(this)
         DailyReminderScheduler.scheduleAll(this)
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            runCatching {
+                val prefs = getSharedPreferences("money_manager_maintenance", MODE_PRIVATE)
+                if (!prefs.getBoolean("v1_0_11_balances_reconciled", false)) {
+                    repository.recalculateAllAccountBalances()
+                    prefs.edit().putBoolean("v1_0_11_balances_reconciled", true).apply()
+                }
+            }
             runCatching { RepeatTransactionProcessor.processDueRepeats(this@MoneyManagerApp) }
         }
     }

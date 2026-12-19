@@ -119,6 +119,7 @@ fun AccountsScreen(
     onAddAccount: (AccountEntity) -> Unit,
     onUpdateAccount: (AccountEntity, Boolean) -> Unit,
     onDeleteAccount: (AccountEntity) -> Unit,
+    onRecalculateBalances: () -> Unit = {},
     onOpenNewTxForAccount: (accountId: Long, type: TransactionType, toAccountId: Long?) -> Unit,
     onEditTransaction: (TransactionWithDetails) -> Unit,
     deepLinkAccountId: Long? = null,
@@ -263,6 +264,13 @@ fun AccountsScreen(
                                 onClick = {
                                     showMoreMenu = false
                                     showHidden = !showHidden
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Recalculate Balances", color = colors.textPrimary) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    onRecalculateBalances()
                                 }
                             )
                         }

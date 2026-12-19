@@ -269,43 +269,62 @@ class MoneyRepository(
         othersTx: TransactionEntity
     ) {
         db.withTransaction {
-            if (oldTx != null && oldTx.id != 0L) {
-                if (oldTx.isConfirmed) {
-                    applyBalanceImpact(oldTx, multiplier = -1.0)
+            val liveOldTx = oldTx?.id?.takeIf { it != 0L }?.let {
+                transactionDao.getTransactionById(it)?.transaction
+            }
+            val persistedMyTx = if (liveOldTx != null) {
+                if (liveOldTx.isConfirmed) {
+                    applyBalanceImpact(liveOldTx, multiplier = -1.0)
                 }
-                transactionDao.update(myTx)
+                val updated = myTx.copy(id = liveOldTx.id)
+                transactionDao.update(updated)
+                updated
             } else {
-                transactionDao.insert(myTx)
+                val inserted = myTx.copy(id = 0L)
+                val insertedId = transactionDao.insert(inserted)
+                inserted.copy(id = insertedId)
             }
-            if (myTx.isConfirmed) {
-                applyBalanceImpact(myTx, multiplier = 1.0)
-            }
-
-            transactionDao.insert(othersTx)
-            if (othersTx.isConfirmed) {
-                applyBalanceImpact(othersTx, multiplier = 1.0)
+            if (persistedMyTx.isConfirmed) {
+                applyBalanceImpact(persistedMyTx, multiplier = 1.0)
             }
 
-            persistNewTags(myTx.tags)
+            val othersToInsert = othersTx.copy(id = 0L)
+            transactionDao.insert(othersToInsert)
+            if (othersToInsert.isConfirmed) {
+                applyBalanceImpact(othersToInsert, multiplier = 1.0)
+            }
+
+            persistNewTags(persistedMyTx.tags)
         }
         onDataChanged()
     }
 
     suspend fun updateTransaction(oldTx: TransactionEntity, newTx: TransactionEntity) {
         db.withTransaction {
-            if (oldTx.isConfirmed) {
-                applyBalanceImpact(oldTx, multiplier = -1.0)
+            val liveOldTx = newTx.id.takeIf { it != 0L }?.let {
+                transactionDao.getTransactionById(it)?.transaction
             }
-            val shouldSplitInstallments = oldTx.installmentMonths <= 1 &&
-                newTx.type == TransactionType.EXPENSE &&
-                newTx.installmentMonths > 1
-            if (shouldSplitInstallments) {
-                transactionDao.delete(oldTx)
-                insertInstallments(newTx, newTx.installmentMonths)
+            if (liveOldTx != null) {
+                if (liveOldTx.isConfirmed) {
+                    applyBalanceImpact(liveOldTx, multiplier = -1.0)
+                }
+                val shouldSplitInstallments = liveOldTx.installmentMonths <= 1 &&
+                    newTx.type == TransactionType.EXPENSE &&
+                    newTx.installmentMonths > 1
+                if (shouldSplitInstallments) {
+                    transactionDao.deleteById(liveOldTx.id)
+                    insertInstallments(newTx, newTx.installmentMonths)
+                } else {
+                    transactionDao.update(newTx)
+                    if (newTx.isConfirmed) {
+                        applyBalanceImpact(newTx, multiplier = 1.0)
+                    }
+                }
             } else {
-                transactionDao.update(newTx)
-                if (newTx.isConfirmed) {
-                    applyBalanceImpact(newTx, multiplier = 1.0)
+                val inserted = newTx.copy(id = 0L)
+                transactionDao.insert(inserted)
+                if (inserted.isConfirmed) {
+                    applyBalanceImpact(inserted, multiplier = 1.0)
                 }
             }
             persistNewTags(newTx.tags)
@@ -386,10 +405,21 @@ class MoneyRepository(
         db.withTransaction {
             val old = accountDao.getAccountById(account.id)
             if (account.isDefault) accountDao.clearDefault()
-            accountDao.update(account)
+
+            val adjustedAccount = if (!recordDifferenceAsTransaction && old != null) {
+                val diff = account.balance - old.balance
+                if (kotlin.math.abs(diff) > 0.001) {
+                    account.copy(initialAmount = Math.round((old.initialAmount + diff) * 100.0) / 100.0)
+                } else {
+                    account
+                }
+            } else {
+                account
+            }
+            accountDao.update(adjustedAccount)
 
             if (recordDifferenceAsTransaction && old != null) {
-                val diff = account.balance - old.balance
+                val diff = adjustedAccount.balance - old.balance
                 if (kotlin.math.abs(diff) > 0.001) {
                     val txType = if (diff > 0) TransactionType.INCOME else TransactionType.EXPENSE
                     val otherCat = categoryDao.getAllCategories()
@@ -400,11 +430,11 @@ class MoneyRepository(
                             TransactionEntity(
                                 type = txType,
                                 amount = kotlin.math.abs(diff),
-                                accountId = account.id,
+                                accountId = adjustedAccount.id,
                                 categoryId = otherCat.id,
                                 note = "Modified Bal.",
                                 timestamp = System.currentTimeMillis(),
-                                currencySymbol = account.currency
+                                currencySymbol = adjustedAccount.currency
                             )
                         )
                     }
@@ -412,6 +442,51 @@ class MoneyRepository(
             }
         }
         onDataChanged()
+    }
+
+    /**
+     * Recomputes every account's stored balance from `initialAmount + confirmed transactions`.
+     * Returns the number of accounts whose stored balance changed.
+     */
+    suspend fun recalculateAllAccountBalances(): Int {
+        val updatedCount = db.withTransaction {
+            val allAccounts = accountDao.getAllAccounts()
+            val allConfirmed = transactionDao.getAllTransactionsRaw().filter { it.isConfirmed }
+            var changed = 0
+            for (acc in allAccounts) {
+                val expected = computeExpectedBalance(acc, allConfirmed)
+                if (kotlin.math.abs(acc.balance - expected) > 0.009) {
+                    accountDao.setBalance(acc.id, expected)
+                    changed++
+                }
+            }
+            changed
+        }
+        if (updatedCount > 0) {
+            onDataChanged()
+        }
+        return updatedCount
+    }
+
+    companion object {
+        fun computeExpectedBalance(
+            account: AccountEntity,
+            transactions: List<TransactionEntity>
+        ): Double {
+            var total = account.initialAmount
+            for (tx in transactions) {
+                if (!tx.isConfirmed) continue
+                when (tx.type) {
+                    TransactionType.INCOME -> if (tx.accountId == account.id) total += tx.amount
+                    TransactionType.EXPENSE -> if (tx.accountId == account.id) total -= tx.amount
+                    TransactionType.TRANSFER -> {
+                        if (tx.accountId == account.id) total -= (tx.amount + tx.feeAmount)
+                        if (tx.toAccountId == account.id) total += tx.amount
+                    }
+                }
+            }
+            return Math.round(total * 100.0) / 100.0
+        }
     }
 
     suspend fun deleteAccount(account: AccountEntity) {

@@ -687,6 +687,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { repository.deleteAccount(account) }
     }
 
+    suspend fun recalculateAccountBalances(): Int = repository.recalculateAllAccountBalances()
+
     // Categories CRUD
     fun addCategory(name: String, icon: String, type: TransactionType, parentId: Long? = null, colorHex: Long = 0xFFFF603B) {
         viewModelScope.launch {
